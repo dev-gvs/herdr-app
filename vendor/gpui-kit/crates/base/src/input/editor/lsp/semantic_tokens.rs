@@ -71,8 +71,9 @@ impl Lsp {
         visible_range: &Range<usize>,
         theme: &dyn HighlightStyleResolver,
     ) -> Vec<(Range<usize>, HighlightStyle)> {
+        let mut styles = self.pushed_semantic_tokens_for_range(visible_range, theme);
         if self.semantic_tokens.is_empty() {
-            return Vec::new();
+            return styles;
         }
 
         let visible_start = text.offset_to_position(visible_range.start);
@@ -101,6 +102,22 @@ impl Lsp {
                 let style = theme.style(name.as_ref())?;
                 Some((start..end, style))
             })
+            .for_each(|token| styles.push(token));
+        styles.sort_by_key(|(range, _)| range.start);
+        styles
+    }
+
+    fn pushed_semantic_tokens_for_range(
+        &self,
+        visible_range: &Range<usize>,
+        theme: &dyn HighlightStyleResolver,
+    ) -> Vec<(Range<usize>, HighlightStyle)> {
+        let tokens = &self.pushed_semantic_tokens;
+        let lo = tokens.partition_point(|(range, _)| range.end <= visible_range.start);
+        let hi = tokens.partition_point(|(range, _)| range.start < visible_range.end);
+        tokens[lo..hi.max(lo)]
+            .iter()
+            .filter_map(|(range, name)| Some((range.clone(), theme.style(name.as_ref())?)))
             .collect()
     }
 
@@ -336,5 +353,64 @@ mod tests {
             lsp.semantic_tokens_for_range(&text, &(0..0), &theme)
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn pushed_tokens_paint_whatever_order_they_came_in() {
+        let mut lsp = Lsp::default();
+        let token = |line, name: &'static str| {
+            (
+                lsp_types::Range::new(Position::new(line, 0), Position::new(line, 1)),
+                SharedString::from(name),
+            )
+        };
+        let text = Rope::from("a\n\nb\n");
+        lsp.set_semantic_tokens(&text, vec![token(2, "b"), token(0, "a")]);
+        let starts: Vec<usize> = lsp
+            .pushed_semantic_tokens
+            .iter()
+            .map(|(range, _)| range.start)
+            .collect();
+        assert_eq!(starts, [0, 3]);
+    }
+
+    #[test]
+    fn pushed_tokens_follow_edits_until_the_next_batch() {
+        let mut lsp = Lsp::default();
+        let text = Rope::from("val name = 1\n");
+        let token = |start, end, name: &'static str| {
+            (
+                lsp_types::Range::new(Position::new(0, start), Position::new(0, end)),
+                SharedString::from(name),
+            )
+        };
+        lsp.set_semantic_tokens(&text, vec![token(0, 3, "keyword"), token(4, 8, "field")]);
+        let ranges = |lsp: &Lsp| -> Vec<Range<usize>> {
+            lsp.pushed_semantic_tokens.iter().map(|(range, _)| range.clone()).collect()
+        };
+        // A new line typed above moves everything after it.
+        lsp.adjust_semantic_tokens_for_edit(&(0..0), 1);
+        assert_eq!(ranges(&lsp), [1..4, 5..9]);
+        // Typing right after a name doesn't stretch its colour over the new text.
+        lsp.adjust_semantic_tokens_for_edit(&(9..9), 2);
+        assert_eq!(ranges(&lsp), [1..4, 5..9]);
+        // Deleting a whole token drops it.
+        lsp.adjust_semantic_tokens_for_edit(&(1..4), 0);
+        assert_eq!(ranges(&lsp), [2..6]);
+    }
+
+    #[test]
+    fn overlapping_pushed_tokens_keep_the_first() {
+        let mut lsp = Lsp::default();
+        let text = Rope::from("abcdef\n");
+        let token = |start, end, name: &'static str| {
+            (
+                lsp_types::Range::new(Position::new(0, start), Position::new(0, end)),
+                SharedString::from(name),
+            )
+        };
+        lsp.set_semantic_tokens(&text, vec![token(0, 4, "a"), token(2, 6, "b"), token(4, 6, "c")]);
+        let names: Vec<&str> = lsp.pushed_semantic_tokens.iter().map(|(_, n)| n.as_ref()).collect();
+        assert_eq!(names, ["a", "c"]);
     }
 }

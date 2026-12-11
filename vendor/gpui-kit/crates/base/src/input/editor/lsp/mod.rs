@@ -69,6 +69,10 @@ pub struct Lsp {
     /// names. Color is resolved from the name at paint time so theme switches
     /// take effect without a refetch.
     pub(crate) semantic_tokens: Vec<(lsp_types::Range, SharedString)>,
+    // HERDR: a host's tokens arrive a while after each edit, so until the next
+    // batch they follow the text like decorations do, in bytes, instead of
+    // staying on the positions they were sent for.
+    pub(crate) pushed_semantic_tokens: Vec<(std::ops::Range<usize>, SharedString)>,
     pub(crate) _hover_task: Task<Result<()>>,
     pub(crate) _definition_task: Task<Result<()>>,
     pub(crate) _document_color_task: Task<()>,
@@ -89,6 +93,7 @@ impl Default for Lsp {
             show_document: None,
             document_colors: vec![],
             semantic_tokens: vec![],
+            pushed_semantic_tokens: vec![],
             _hover_task: Task::ready(Ok(())),
             _definition_task: Task::ready(Ok(())),
             _document_color_task: Task::ready(()),
@@ -127,10 +132,60 @@ impl Lsp {
         self.update_semantic_tokens(text, window, cx);
     }
 
+    /// Replace the cached semantic tokens, for a host that pushes them rather
+    /// than installing a provider.
+    pub fn set_semantic_tokens(
+        &mut self,
+        text: &ropey::Rope,
+        tokens: Vec<(lsp_types::Range, SharedString)>,
+    ) {
+        use crate::input::RopeExt as _;
+        let mut pushed: Vec<_> = tokens
+            .into_iter()
+            .filter_map(|(range, name)| {
+                let (a, b) = (text.position_to_offset(&range.start), text.position_to_offset(&range.end));
+                let range = a.min(b)..a.max(b);
+                (!range.is_empty()).then_some((range, name))
+            })
+            .collect();
+        // HERDR: painting binary-searches by start and by end, which holds only
+        // while tokens don't overlap; the first of overlapping ones wins.
+        pushed.sort_by_key(|(range, _)| range.start);
+        let mut end = 0;
+        pushed.retain(|(range, _)| {
+            let keep = range.start >= end;
+            if keep {
+                end = range.end;
+            }
+            keep
+        });
+        self.pushed_semantic_tokens = pushed;
+    }
+
+    /// Where a host's tokens are now, in bytes.
+    pub fn pushed_semantic_token_ranges(&self) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+        self.pushed_semantic_tokens.iter().map(|(range, _)| range.clone())
+    }
+
+    pub(crate) fn adjust_semantic_tokens_for_edit(
+        &mut self,
+        edited: &std::ops::Range<usize>,
+        inserted_len: usize,
+    ) {
+        if self.pushed_semantic_tokens.is_empty() {
+            return;
+        }
+        for (range, _) in &mut self.pushed_semantic_tokens {
+            *range = super::decorations::adjust_range_for_edit(range, edited, inserted_len);
+        }
+        self.pushed_semantic_tokens.retain(|(range, _)| !range.is_empty());
+    }
+
     /// Reset all LSP states.
     pub(crate) fn reset(&mut self) {
         self.document_colors.clear();
         self.semantic_tokens.clear();
+        self.pushed_semantic_tokens.clear();
         self._hover_task = Task::ready(Ok(()));
         self._definition_task = Task::ready(Ok(()));
         self._document_color_task = Task::ready(());
@@ -138,21 +193,107 @@ impl Lsp {
     }
 }
 
+/// LSP forbids a batch of text edits whose ranges overlap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OverlappingEdits;
+
+impl std::fmt::Display for OverlappingEdits {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the edits overlap")
+    }
+}
+
+impl std::error::Error for OverlappingEdits {}
+
+pub(super) fn merge_non_overlapping_edits(
+    mut edits: Vec<(std::ops::Range<usize>, String)>,
+) -> Result<Vec<(std::ops::Range<usize>, String)>, OverlappingEdits> {
+    // HERDR: stable sort by (start, !is_empty) so inserts at one position keep
+    // LSP array order and sit before any replace starting there, regardless of
+    // input order, while overlapping non-empty ranges are still rejected.
+    edits.sort_by_key(|(range, _)| (range.start, !range.is_empty()));
+    if edits.windows(2).any(|pair| pair[0].0.end > pair[1].0.start) {
+        return Err(OverlappingEdits);
+    }
+    // HERDR: edits at one position become one, their texts in LSP's order,
+    // so no edit relies on how the batch orders equal starts.
+    let mut merged: Vec<(std::ops::Range<usize>, String)> = Vec::with_capacity(edits.len());
+    for (range, text) in edits {
+        match merged.last_mut() {
+            Some((last, last_text)) if last.start == range.start => {
+                last.end = last.end.max(range.end);
+                last_text.push_str(&text);
+            }
+            _ => merged.push((range, text)),
+        }
+    }
+    Ok(merged)
+}
+
+fn adjust_offset_for_edits(
+    offset: usize,
+    shift_insert_at_offset: bool,
+    edits: &[(std::ops::Range<usize>, String)],
+) -> usize {
+    edits
+        .iter()
+        .fold(offset as isize, |pos, (range, text)| {
+            let before = if shift_insert_at_offset {
+                range.end <= offset
+            } else {
+                range.end < offset || (range.end == offset && !range.is_empty())
+            };
+            if before {
+                pos + text.len() as isize - range.len() as isize
+            } else if range.start < offset {
+                pos + (range.start + text.len()) as isize - offset as isize
+            } else {
+                pos
+            }
+        })
+        .max(0) as usize
+}
+
 impl InputBaseState<EditorMode> {
-    /// Apply a list of [`lsp_types::TextEdit`] to mutate the text.
+    /// Apply [`lsp_types::TextEdit`]s as one undo step.
+    ///
+    /// Every range is read against the document before any of the edits, as
+    /// LSP defines them, and the caret/selection stays on the text it was on.
+    /// Changes nothing if the ranges overlap, which LSP forbids.
     pub fn apply_lsp_edits(
         &mut self,
-        text_edits: &Vec<lsp_types::TextEdit>,
+        text_edits: &[lsp_types::TextEdit],
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        for edit in text_edits {
-            let start = self.text.position_to_offset(&edit.range.start);
-            let end = self.text.position_to_offset(&edit.range.end);
-
-            let range_utf16 = self.range_to_utf16(&(start..end));
-            self.replace_text_in_range_silent(Some(range_utf16), &edit.new_text, window, cx);
+    ) -> Result<(), OverlappingEdits> {
+        if text_edits.is_empty() || !self.is_editable() {
+            return Ok(());
         }
+        let edits: Vec<(std::ops::Range<usize>, String)> = text_edits
+            .iter()
+            .map(|edit| {
+                let start = self.text.position_to_offset(&edit.range.start);
+                let end = self.text.position_to_offset(&edit.range.end);
+                (start.min(end)..start.max(end), edit.new_text.clone())
+            })
+            .collect();
+        let merged = merge_non_overlapping_edits(edits)?;
+        let adjusted_selections: Vec<(std::ops::Range<usize>, bool)> = self
+            .selection_ranges()
+            .into_iter()
+            .map(|(range, reversed)| {
+                if range.is_empty() {
+                    let pos = adjust_offset_for_edits(range.start, true, &merged);
+                    (pos..pos, false)
+                } else {
+                    let start = adjust_offset_for_edits(range.start, true, &merged);
+                    let end = adjust_offset_for_edits(range.end, false, &merged);
+                    (start.min(end)..start.max(end), reversed)
+                }
+            })
+            .collect();
+        self.replace_text_in_ranges_with_selections(&merged, &adjusted_selections, window, cx);
+        Ok(())
     }
 }
 
@@ -169,5 +310,18 @@ mod tests {
         let replacement: Rc<CompletionHighlighter> = Rc::new(highlight_characters);
         lsp.set_completion_highlighter(replacement.clone());
         assert!(Rc::ptr_eq(lsp.completion_highlighter(), &replacement));
+    }
+
+    #[test]
+    fn merge_non_overlapping_edits_handles_insert_after_replace_at_same_start() {
+        let merged = merge_non_overlapping_edits(vec![
+            (0..5, "B".into()),
+            (0..0, "A".into()),
+        ])
+        .expect("insert at replace start is valid in LSP");
+        assert_eq!(merged, vec![(0..5, "AB".into())]);
+
+        let overlap = merge_non_overlapping_edits(vec![(0..3, "A".into()), (0..5, "B".into())]);
+        assert_eq!(overlap, Err(OverlappingEdits));
     }
 }

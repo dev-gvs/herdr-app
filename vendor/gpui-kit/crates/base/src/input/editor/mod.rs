@@ -159,6 +159,7 @@ impl InputModeKind for EditorMode {
             .extras
             .overview_ruler_decorations
             .adjust_for_edit(range, new_len);
+        state.extras.lsp.adjust_semantic_tokens_for_edit(range, new_len);
     }
 
     fn refresh_language_features(
@@ -225,6 +226,14 @@ impl InputModeKind for EditorMode {
 
     fn is_context_menu_open(state: &InputBaseState<Self>, cx: &App) -> bool {
         state.is_context_menu_open(cx)
+    }
+
+    fn typing_extends_completion(
+        state: &InputBaseState<Self>,
+        range: &std::ops::Range<usize>,
+        text: &str,
+    ) -> bool {
+        state.typing_extends_completion(range, text)
     }
 
     fn handle_context_menu_action(
