@@ -61,6 +61,8 @@ impl CodeActionMenuState {
 pub struct HoverPopoverState {
     pub symbol_range: Range<usize>,
     pub hover: Hover,
+    /// HERDR: where the host drew the card, so a pointer heading for it keeps it open.
+    pub(crate) card: Option<gpui::Bounds<gpui::Pixels>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -116,8 +118,17 @@ impl InputBaseState<EditorMode> {
         self.extras.hover_popover = Some(HoverPopoverState {
             symbol_range,
             hover,
+            card: None,
         });
+        self.extras.hover_moves = HoverMoves::default();
         cx.notify();
+    }
+
+    /// HERDR: the bounds the host drew the hover card at, in window coordinates.
+    pub fn set_hover_card_bounds(&mut self, bounds: gpui::Bounds<gpui::Pixels>) {
+        if let Some(popover) = self.extras.hover_popover.as_mut() {
+            popover.card = Some(bounds);
+        }
     }
 
     pub fn present_diagnostic(
