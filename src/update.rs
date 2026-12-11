@@ -6,9 +6,11 @@
 //! quit, or before opening the next window after a crash. The first start
 //! after a swap runs `hc update` for the core.
 //!
-//! A build from source never updates: only `scripts/package` (the release
-//! builds) sets `HERDR_APP_RELEASE`. `scripts/install-macos` makes a
-//! Herdr.app too, so the install's shape alone can't tell.
+//! A build from source never replaces itself: only `scripts/package` (the
+//! release builds) sets `HERDR_APP_RELEASE`. `scripts/install-macos` makes a
+//! Herdr.app too, so the install's shape alone can't tell. It still checks,
+//! so a fork knows when there is a release to merge, and it updates the core,
+//! which comes from the releases either way.
 //!
 //! The core is checked on the same clock (`core/latest.json`): a newer core
 //! of the same generation is offered (also applied after an app update), unless
@@ -109,15 +111,11 @@ fn checks_app() -> Option<PathBuf> {
     root().filter(|_| option_env!("HERDR_APP_RELEASE").is_some() || std::env::var_os("HERDR_RELEASES_URL").is_some())
 }
 
-/// A release build checks the core; a source build only when pointed at a test release server.
-fn checks_core() -> bool {
-    option_env!("HERDR_APP_RELEASE").is_some() || std::env::var_os("HERDR_RELEASES_URL").is_some()
-}
-
 #[derive(Default)]
 struct State {
     mode: UpdateMode,
     checks: bool,
+    offers_only: bool,
     checking: bool,
     checked: Option<u64>,
     check_failed: bool,
@@ -217,6 +215,9 @@ impl Updater {
         if !state.checks {
             return Err("this build does not check for updates");
         }
+        if state.offers_only {
+            return Err("this build updates with git");
+        }
         if state.available().is_none() {
             return Err("no update is available to download");
         }
@@ -259,6 +260,12 @@ impl Updater {
             crate::telemetry::count("app_update_failed");
             succeeded = false;
         }
+        if app.is_none() && self.state.lock().unwrap().offers_only && allowed()
+            && let Err(error) = self.check_offer(releases)
+        {
+            tracing::warn!("update check: {error}");
+            succeeded = false;
+        }
         if check_core_release && allowed() && let Err(error) = check_core_from(releases) {
             tracing::warn!("core update check: {error}");
             succeeded = false;
@@ -271,6 +278,12 @@ impl Updater {
         }
         state.checking = false;
         if succeeded { EVERY } else { RETRY }
+    }
+
+    fn check_offer(&self, releases: &str) -> Result<(), String> {
+        let release = latest_app(releases)?;
+        self.state.lock().unwrap().offer = release;
+        Ok(())
     }
 
     fn check_app(&self, root: &Path, releases: &str) -> Result<(), String> {
@@ -391,20 +404,16 @@ pub fn download() -> Result<(), &'static str> {
     UPDATER.download()
 }
 
-/// Release builds start the worker even in Off, where it waits for a manual check or a mode change.
+/// The worker runs even in Off, where it waits for a manual check or a mode change.
 pub fn start() {
     if disabled_by_env() {
         return;
     }
     let app = checks_app();
-    let core = checks_core();
-    if app.is_none() && !core {
-        tracing::info!("a build from source: no updates");
-        return;
-    }
     {
         let mut state = UPDATER.state.lock().unwrap();
         state.checks = true;
+        state.offers_only = app.is_none();
         state.refresh = false;
         state.ready = app.as_deref().and_then(verified_stage);
     }
@@ -414,7 +423,7 @@ pub fn start() {
         loop {
             match UPDATER.next_action(deadline) {
                 Action::Check { manual } => {
-                    let wait = UPDATER.check(app.as_deref(), core, &releases, manual);
+                    let wait = UPDATER.check(app.as_deref(), true, &releases, manual);
                     deadline = Instant::now() + wait;
                 }
                 Action::Download(release) => {
