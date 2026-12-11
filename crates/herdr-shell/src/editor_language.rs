@@ -391,6 +391,47 @@ pub(crate) fn set_diagnostics(state: &mut EditorState, mut list: Vec<lsp_types::
     }
 }
 
+/// A fold a script asks for: it hides `start` through the end of line
+/// `end_line`. A start inside its line folds from there, as IntelliJ folds an
+/// import list to `import ...`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ScriptFold {
+    start: lsp_types::Position,
+    end_line: u32,
+}
+
+/// Replaces the editor's fold ranges; one already folded stays folded.
+pub(crate) fn set_folds(
+    state: &mut EditorState,
+    folds: Vec<ScriptFold>,
+    cx: &mut gpui::Context<EditorState>,
+) {
+    let text = state.text().clone();
+    let lines = text.lines_len();
+    let ranges = folds
+        .into_iter()
+        .filter_map(|fold| {
+            let line = fold.start.line as usize;
+            let last = fold.end_line as usize;
+            if line >= lines || last <= line {
+                return None;
+            }
+            let line_start = text.line_start_offset(line);
+            let head = text.position_to_offset(&fold.start) - line_start;
+            // Base's ranges keep their end line in view, so the line after the
+            // last hidden one ends it.
+            let end = last.min(lines - 1) + 1;
+            Some(if head < text.line_end_offset(line) - line_start {
+                gpui_base::input::FoldRange::with_head(line, end, head)
+            } else {
+                gpui_base::input::FoldRange::new(line, end)
+            })
+        })
+        .collect();
+    state.set_fold_ranges(ranges, cx);
+}
+
 pub(crate) fn set_semantic_tokens(state: &mut EditorState, list: Vec<SemanticToken>) {
     let text = state.text().clone();
     state.lsp_mut().set_semantic_tokens(
@@ -430,6 +471,7 @@ pub(crate) fn select_range(
     range: lsp_types::Range,
     cx: &mut gpui::Context<EditorState>,
 ) {
+    state.unfold_at(range.start, cx);
     let start = state.text().position_to_offset(&range.start);
     let end = state.text().position_to_offset(&range.end);
     state.set_selected_range(start.min(end)..start.max(end), cx);

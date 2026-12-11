@@ -1604,3 +1604,34 @@ fn a_key_handler_can_move_redo_to_another_key(cx: &mut TestAppContext) {
     h.settle();
     assert_eq!(h.text(), "a");
 }
+
+#[gpui::test]
+fn a_script_folds_imports_from_inside_their_first_line(cx: &mut TestAppContext) {
+    let mut h = open(
+        cx,
+        r#"
+  init() {
+    this.log = [];
+    this.code = EditorState.new({ value: "package a\n\nimport b.C\nimport d.E\n\nfun f() {}" });
+    this.code.set_folds([{ start: { line: 2, character: 7 }, end_line: 3 }]);
+    this.code.set_folded(2);
+    this.log.push(JSON.stringify(this.code.folded()));
+  }
+"#,
+    );
+    h.settle();
+    let editor = h.editor.clone();
+    let (folded, hidden, head) = h.context.update(|_, cx| {
+        let state = editor.read(cx);
+        let map = state.display_map();
+        (
+            map.folded_ranges().to_vec(),
+            map.is_buffer_line_hidden(3),
+            map.is_buffer_line_hidden(4),
+        )
+    });
+    assert_eq!(folded, [gpui_base::input::FoldRange::with_head(2, 4, 7)]);
+    assert!(hidden, "the last import is hidden");
+    assert!(!head, "the line after the imports ends the fold and stays");
+    assert_eq!(h.log(), "[2]");
+}

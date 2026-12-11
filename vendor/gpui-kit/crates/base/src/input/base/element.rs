@@ -1017,6 +1017,10 @@ fn empty_bottom_height(
 struct FoldedLines {
     backgrounds: Vec<PaintQuad>,
     placeholders: Vec<AnyElement>,
+    /// HERDR: the text past each fold head, by buffer line, painted over
+    /// with the row's own background before the placeholders.
+    covers: Vec<(usize, Bounds<Pixels>)>,
+    background: Option<Hsla>,
 }
 
 /// Layout information for fold icons.
@@ -2288,8 +2292,21 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 if state.display_map.is_folded_at(buffer_line)
                     && let Some(last) = line.wrapped_lines.last()
                 {
-                    let end = line.row_x(rows - 1, last_layout.content_width) + last.width;
-                    folded.push((buffer_line, offset_y, rows, end));
+                    let head = state
+                        .display_map
+                        .folded_ranges()
+                        .iter()
+                        .find(|fold| fold.start_line == buffer_line)
+                        .and_then(|fold| fold.head)
+                        .and_then(|head| line.position_for_index(head, last_layout, false));
+                    let (end, end_row) = match head {
+                        Some(at) => (at.x, (at.y / line_height) as usize),
+                        None => (
+                            line.row_x(rows - 1, last_layout.content_width) + last.width,
+                            rows - 1,
+                        ),
+                    };
+                    folded.push((buffer_line, offset_y, rows, end, end_row, head.is_some()));
                 }
                 offset_y += rows * line_height;
                 if let Some((row, height)) = ghost_rows
@@ -2307,7 +2324,26 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         };
 
         let origin = bounds.origin + point(last_layout.text_origin_x, px(0.));
-        for (buffer_line, top, rows, end) in folded {
+        folded_lines.background = background;
+        for (buffer_line, top, rows, end, end_row, head) in folded {
+            if head {
+                let right = bounds.origin.x + bounds.size.width;
+                let row_top = bounds.origin.y + top + end_row * line_height;
+                let left = origin.x + end;
+                folded_lines.covers.push((
+                    buffer_line,
+                    Bounds::from_corners(point(left, row_top), point(right, row_top + line_height)),
+                ));
+                if end_row + 1 < rows {
+                    folded_lines.covers.push((
+                        buffer_line,
+                        Bounds::from_corners(
+                            point(origin.x, row_top + line_height),
+                            point(right, bounds.origin.y + top + rows * line_height),
+                        ),
+                    ));
+                }
+            }
             if let Some(color) = background {
                 let bounds = Bounds::new(
                     point(original_x, bounds.origin.y + top),
@@ -2341,7 +2377,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 .child(unfold)
                 .into_any_element();
             placeholder.prepaint_as_root(
-                origin + point(end, top + (rows - 1) * line_height),
+                origin + point(end, top + end_row * line_height),
                 size(gpui::AvailableSpace::MinContent, line_height.into()),
                 window,
                 cx,
@@ -4620,6 +4656,17 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
 
             for element in &mut prepaint.token_elements {
                 element.paint(window, cx);
+            }
+            for (buffer_line, cover) in std::mem::take(&mut prepaint.folded_lines.covers) {
+                window.paint_quad(fill(cover, editor_background));
+                if prepaint.active_row == Some(buffer_line)
+                    && let Some(color) = active_line_color
+                {
+                    window.paint_quad(fill(cover, color));
+                }
+                if let Some(color) = prepaint.folded_lines.background {
+                    window.paint_quad(fill(cover, color));
+                }
             }
             for placeholder in &mut prepaint.folded_lines.placeholders {
                 placeholder.paint(window, cx);

@@ -21624,6 +21624,12 @@ declare module "gpui-base" {
     show_completions(): void;
     show_code_actions(): void;
     go_to_definition(): void;
+    /** Replaces the fold ranges: each hides from `start` through the end of line `end_line`, behind a `...` that unfolds on click. A `start` inside its line folds from there, as IntelliJ folds imports to `import ...`. A fold already folded stays folded; an edit across one removes it until the next call. */
+    set_folds(list: { start: EditorPosition; end_line: number }[]): void;
+    /** Folds (or with `false` unfolds) the range that starts on `line`. */
+    set_folded(line: number, folded?: boolean): void;
+    /** The start lines of the folded ranges. */
+    folded(): number[];
     /** What the editor's own undo and redo keys do, for a key handler that moves them; only while it has the keyboard. */
     undo(): void;
     redo(): void;

@@ -213,6 +213,8 @@ impl InputBaseState<EditorMode> {
             let start = self.text.position_to_offset(&target_range.start);
             let end = self.text.position_to_offset(&target_range.end);
 
+            // HERDR: as IntelliJ, a jump into folded text opens the fold.
+            self.unfold_at(target_range.start, cx);
             self.move_to(start, None, cx);
             self.select_to(end, cx);
         }

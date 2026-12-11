@@ -704,16 +704,25 @@ pub fn install(ctx: &Ctx<'_>, module: &Object<'_>, runtime: Weak<ShellRuntime>) 
                     let state = state.read(cx);
                     match what.as_str() {
                         "selection" => crate::editor_language::selection_json(state),
+                        "folded" => serde_json::to_string(
+                            &state
+                                .display_map()
+                                .folded_ranges()
+                                .iter()
+                                .map(|fold| fold.start_line)
+                                .collect::<Vec<_>>(),
+                        )
+                        .unwrap_or_else(|_| "[]".into()),
                         _ => crate::editor_language::cursor_json(state),
                     }
                 })
                 .ok_or_else(|| {
                     needs_call(
                         &ctx,
-                        if what == "selection" {
-                            "selection()"
-                        } else {
-                            "cursor()"
+                        match what.as_str() {
+                            "selection" => "selection()",
+                            "folded" => "folded()",
+                            _ => "cursor()",
                         },
                     )
                 })
@@ -1723,7 +1732,7 @@ fn editor_write(
         serde_json::from_str(json)
             .map_err(|error| Exception::throw_type(ctx, &format!("{what}: {error}")))
     }
-    use crate::editor_language::{select_range, set_diagnostics, set_semantic_tokens};
+    use crate::editor_language::{select_range, set_diagnostics, set_folds, set_semantic_tokens};
     // `None` when there was no live host call to make the write in.
     let done: Option<JsResult<()>> = match what {
         "set_selection" => {
@@ -1751,6 +1760,26 @@ fn editor_write(
                     set_semantic_tokens(state, list);
                     cx.notify();
                 });
+                Ok(())
+            })
+        }
+        "set_folds" => {
+            let list = parse(ctx, what, json)?;
+            scope::with_current_app(|cx| {
+                state.update(cx, |state, cx| set_folds(state, list, cx));
+                Ok(())
+            })
+        }
+        "set_folded" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Folded {
+                line: usize,
+                folded: bool,
+            }
+            let Folded { line, folded } = parse(ctx, what, json)?;
+            scope::with_current_app(|cx| {
+                state.update(cx, |state, cx| state.set_folded(line, folded, cx));
                 Ok(())
             })
         }

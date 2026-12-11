@@ -7494,6 +7494,9 @@ globalThis.__gpui = (() => {
           show_completions: () => write("show_completions"),
           show_code_actions: () => write("show_code_actions"),
           go_to_definition: () => write("go_to_definition"),
+          set_folds: (list) => write("set_folds", list),
+          set_folded: (line, folded = true) => write("set_folded", { line: Number(line), folded: Boolean(folded) }),
+          folded: () => JSON.parse(__editor_read(handle, "folded")),
           undo: () => write("undo"),
           redo: () => write("redo"),
           on: (event, handler) =>
