@@ -151,23 +151,34 @@ impl InputBaseState<EditorMode> {
         window: &mut Window,
         cx: &mut Context<InputBaseState<EditorMode>>,
     ) -> bool {
-        if !event.modifiers.secondary(cx) || event.modifiers.alt {
+        if event.button != gpui::MouseButton::Left
+            || !event.modifiers.secondary(cx)
+            || event.modifiers.alt
+        {
             return false;
         }
 
-        if self.extras.hover_definition.is_empty() {
-            return false;
-        };
-        if !self.extras.hover_definition.is_same(offset) {
-            return false;
+        if self.extras.hover_definition.is_same(offset) {
+            if let Some(location) = self.extras.hover_definition.locations.first().cloned() {
+                self.go_to_definition(&location, window, cx);
+                return true;
+            }
         }
 
-        let Some(location) = self.extras.hover_definition.locations.first().cloned() else {
+        // HERDR: Ctrl may be pressed after the last pointer move, or the
+        // hover request may still be pending. Follow the clicked glyph
+        // independently, with the same cancellation rules as Ctrl+B.
+        if event.modifiers.shift || self.extras.lsp.definition_provider.is_none() {
+            return false;
+        }
+        let Some(target) = self.offset_over_text(event.position) else {
             return false;
         };
-
-        self.go_to_definition(&location, window, cx);
-
+        if self.text.char_at(target).is_none_or(char::is_whitespace) {
+            return false;
+        }
+        self.move_to(target, None, cx);
+        self.go_to_definition_at_cursor(window, cx);
         true
     }
 

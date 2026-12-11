@@ -3303,6 +3303,8 @@ const BASE: &str = r#"  /** A row. */
     completion_triggers?: string[];
     /** After the editor has inserted an item and its `additionalTextEdits`: resolve it or run its `command`. */
     completion_accepted?(item: unknown, cx: Context): Promise<unknown> | unknown;
+    /** Click on a marked zero-based buffer line. */
+    implementation?(params: { line: number; x: number; y: number }, cx: Context): Promise<unknown> | unknown;
     /** `textDocument/definition`, without `textDocument`. Ctrl/Cmd-click and `go_to_definition()` follow it. */
     definition?(params: { position: EditorPosition }, cx: Context): Promise<unknown> | unknown;
     /** `textDocument/codeAction`, without `textDocument`; `context.diagnostics` is filled in. */
@@ -3336,6 +3338,10 @@ const BASE: &str = r#"  /** A row. */
     show_completions(): void;
     show_code_actions(): void;
     go_to_definition(): void;
+    /** Focus the editor and vertically center the caret row on the next layout, within scroll limits. Offset is in editor pixels, positive down. */
+    reveal_cursor(offset?: number): void;
+    cursor_anchor(): { x: number; y: number } | null;
+    set_implementation_lines(lines: number[], overridden?: number[]): void;
     /** Replaces the fold ranges: each hides from `start` through the end of line `end_line`, behind a `...` that unfolds on click. A `start` inside its line folds from there, as IntelliJ folds imports to `import ...`. A fold already folded stays folded; an edit across one removes it until the next call. */
     set_folds(list: { start: EditorPosition; end_line: number }[]): void;
     /** Folds (or with `false` unfolds) the range that starts on `line`. */

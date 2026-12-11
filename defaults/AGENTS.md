@@ -1414,6 +1414,13 @@ The state also has `set_diagnostics(list)`,
 before the editor's own bindings; return true to take it, and the editor does
 nothing with it (your own Enter, Backspace or Ctrl+Y). `event.menu` is true while
 the completion or code action menu is open; leave it Enter, Tab, Escape and the arrows.
+The optional `syntax["gutter.line_number"]` color applies to all line numbers.
+`set_implementation_lines(lines, overridden)` marks zero-based lines with gutter icons.
+The optional second list selects the marked lines that use the override icon.
+A click calls `lsp.implementation({ line, x, y }, cx)` with editor-relative pixels.
+After setting the cursor on a jump, `reveal_cursor()` focuses the editor and vertically centers the target row on the next layout, within scroll limits. An optional offset in editor pixels shifts the center down for positive values and up for negative ones.
+For keyboard navigation, `cursor_anchor()` returns the caret’s bottom left in the same
+coordinates, or null before layout. Refresh the lines after edits.
 `undo()` and `redo()` do what the editor's own keys do, for a handler that moves them. `set_folds([{ start, end_line }])` replaces the fold ranges (a start inside its
 line folds from there, as IntelliJ folds imports to `import ...`), `set_folded(line, folded)`
 folds one and `folded()` lists the folded start lines; a jump into folded text unfolds it. Semantic tokens move with

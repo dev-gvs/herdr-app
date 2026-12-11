@@ -100,6 +100,23 @@ fn displayed_line_number(number: usize) -> usize {
     number.min(MAX_DISPLAYED_LINE_NUMBER)
 }
 
+const IMPLEMENTATION_WIDTH: Pixels = px(22.);
+// JetBrains new UI gutter icons, Apache 2.0. Keep their original colors and sizes.
+fn implementation_icon(overridden: bool, dark: bool) -> gpui::Img {
+    use std::sync::{Arc, LazyLock};
+    static ICONS: LazyLock<[Arc<gpui::Image>; 4]> = LazyLock::new(|| {
+        let bytes: [&[u8]; 4] = [
+            include_bytes!("icons/implementedMethod.svg"),
+            include_bytes!("icons/implementedMethod_dark.svg"),
+            include_bytes!("icons/overriddenMethod.svg"),
+            include_bytes!("icons/overriddenMethod_dark.svg"),
+        ];
+        bytes.map(|svg| Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Svg, svg.to_vec())))
+    });
+    gpui::img(ICONS[2 * overridden as usize + dark as usize].clone())
+        // Both glyphs should occupy 17 px. The override SVG has a 1 px inset on each side.
+        .size(px(if overridden { 19. } else { 17. }))
+}
 const FOLD_CHEVRON_RIGHT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>"#;
 const FOLD_CHEVRON_DOWN_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
 
@@ -1223,6 +1240,22 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         );
         let input_height_f64 = f64::from(f32::from(bounds_size.height));
 
+        if let Some(shift) = state.navigation_center_offset {
+            let row = state
+                .display_map
+                .offset_to_display_row(state.cursor(), state.cursor_line_end_affinity);
+            // Center the visual row even when the target was already visible.
+            let center = (input_height_f64 / 2. + f64::from(f32::from(shift)))
+                .clamp(0., input_height_f64);
+            let margin = (line_height_f64 / 2.).min(input_height_f64 / 2.);
+            let offset = center.clamp(margin, input_height_f64 - margin)
+                - (row as f64 + 0.5) * line_height_f64;
+            return (
+                clamp_vertical_scroll_offset_f64(offset, scroll_height_f64, input_height_f64),
+                false,
+                false,
+            );
+        }
         if let Some(deferred_y) = state.deferred_scroll_y_f64 {
             return (
                 clamp_vertical_scroll_offset_f64(deferred_y, scroll_height_f64, input_height_f64),
@@ -1860,6 +1893,9 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             px(0.)
         };
 
+        if state.mode.line_number() && state.implementation_click.is_some() {
+            line_number_width += IMPLEMENTATION_WIDTH;
+        }
         if state.mode.is_folding() {
             // Add extra space for fold icons
             line_number_width += FOLD_ICON_HITBOX_WIDTH
@@ -2137,9 +2173,11 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             icons: vec![],
         };
 
+        let mut markers = Vec::new();
         let fold_infos: Vec<FoldInfo> = {
             let state = self.state.read(cx);
-            if !state.mode.is_folding() {
+            let folding = state.mode.is_folding();
+            if !folding && state.implementation_click.is_none() {
                 return icon_layout;
             }
 
@@ -2154,7 +2192,12 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             {
                 let (spacer_above, spacer_below) = last_layout.spacers(ix);
                 offset_y += spacer_above;
-                if state.display_map.is_fold_candidate(buffer_line) {
+                if state.mode.line_number() && state.implementation_lines.contains(&buffer_line) {
+                    if let Some(click) = &state.implementation_click {
+                        markers.push((buffer_line, offset_y, click.clone(), folding, state.overridden_lines.contains(&buffer_line)));
+                    }
+                }
+                if folding && state.display_map.is_fold_candidate(buffer_line) {
                     let is_folded = state.display_map.is_folded_at(buffer_line);
                     infos.push(FoldInfo {
                         buffer_line,
@@ -2172,6 +2215,25 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
 
         // Second pass: create and prepaint icons
         let line_height = last_layout.line_height;
+        // Keep the icon between the number and the fold control, as in Studio.
+        let dark = matches!(window.appearance(), gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark);
+        let input_origin = self.state.read(cx).input_bounds().origin;
+        for (line, y, click, folding, overridden) in markers {
+            let (x, width) = gutter_column(last_layout, folding, GutterColumn::LineNumbers);
+            let x = if last_layout.gutter_side.is_left() { x + width - IMPLEMENTATION_WIDTH } else { x };
+            let editor = self.state.clone();
+            let mut icon = gpui::div().id(("implementation", line))
+                .w(IMPLEMENTATION_WIDTH).h(line_height).flex().items_center().justify_center().cursor_pointer()
+                .child(implementation_icon(overridden, dark))
+                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                    cx.stop_propagation();
+                    editor.update(cx, |state, cx| state.focus(window, cx));
+                    click(line, event.position - input_origin, window, cx);
+                }).into_any_element();
+            icon.prepaint_as_root(point(origin_x + x, bounds.origin.y + y), size(IMPLEMENTATION_WIDTH, line_height).into(), window, cx);
+            // Like a collapsed fold, an implementation marker is always visible.
+            icon_layout.icons.push((line, true, icon));
+        }
         let (fold_icon_x, _) = gutter_column(last_layout, true, GutterColumn::FoldIcons);
         let icon_relative_pos = point(
             (FOLD_ICON_HITBOX_WIDTH - FOLD_ICON_WIDTH).half(),
@@ -4204,9 +4266,12 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         let line_numbers = if state.mode.line_number() {
             let mut line_numbers = Vec::with_capacity(last_layout.visible_buffer_lines.len());
             let mut other_line_style = text_style.clone();
-            other_line_style.color = state.editor_style.muted_foreground;
+            let line_ink = state.editor_style.highlight_styles
+                .style("gutter.line_number")
+                .and_then(|style| style.color);
+            other_line_style.color = line_ink.unwrap_or(state.editor_style.muted_foreground);
             let mut current_line_style = text_style.clone();
-            current_line_style.color = state.editor_style.foreground;
+            current_line_style.color = line_ink.unwrap_or(state.editor_style.foreground);
 
             // build line numbers
             for (line, &buffer_line) in last_layout
@@ -4348,6 +4413,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             state.scroll_height_f64 = scroll_height_f64;
             state.update_scroll_offset_parts(cursor_scroll_offset.x, final_scroll_y_f64, cx);
             state.deferred_scroll_offset = None;
+            state.navigation_center_offset = None;
             state.deferred_scroll_y_f64 = None;
 
             // Layout consumers need changed geometry, not another notification
@@ -4705,6 +4771,13 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                 ));
             }
             let folding = self.state.read(cx).mode.is_folding();
+            let shift = if self.state.read(cx).implementation_click.is_none() {
+                px(0.)
+            } else if prepaint.last_layout.gutter_side.is_left() {
+                -IMPLEMENTATION_WIDTH
+            } else {
+                IMPLEMENTATION_WIDTH
+            };
 
             // Each item is the normal lines, numbered where its row is laid
             // out, so a spacer row has no number.
@@ -4730,7 +4803,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                     }
                 }
 
-                let x = line_number_x(&prepaint.last_layout, folding, line_no.width);
+                let x = line_number_x(&prepaint.last_layout, folding, line_no.width) + shift;
                 let p = point(
                     input_bounds.origin.x + x,
                     y + prepaint.line_number_baseline_offset,

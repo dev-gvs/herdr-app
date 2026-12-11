@@ -704,6 +704,13 @@ pub fn install(ctx: &Ctx<'_>, module: &Object<'_>, runtime: Weak<ShellRuntime>) 
                     let state = state.read(cx);
                     match what.as_str() {
                         "selection" => crate::editor_language::selection_json(state),
+                        "cursor_anchor" => {
+                            let offset = state.cursor();
+                            serde_json::to_string(&state.range_to_bounds(&(offset..offset)).map(|bounds| {
+                                let p = bounds.bottom_left() - state.input_bounds().origin;
+                                serde_json::json!({ "x": f32::from(p.x), "y": f32::from(p.y) })
+                            })).unwrap_or_else(|_| "null".into())
+                        }
                         "folded" => serde_json::to_string(
                             &state
                                 .display_map()
@@ -1760,6 +1767,23 @@ fn editor_write(
                     set_semantic_tokens(state, list);
                     cx.notify();
                 });
+                Ok(())
+            })
+        }
+        "reveal_cursor" => {
+            let offset: f32 = parse(ctx, what, json)?;
+            scope::with_current(|window, cx| {
+                state.update(cx, |state, cx| {
+                    state.focus(window, cx);
+                    state.reveal_navigation_target(gpui::px(offset), cx);
+                });
+                Ok(())
+            })
+        }
+        "set_implementation_lines" => {
+            let (lines, overridden) = parse(ctx, what, json)?;
+            scope::with_current_app(|cx| {
+                state.update(cx, |state, cx| state.set_implementation_lines(lines, overridden, cx));
                 Ok(())
             })
         }
