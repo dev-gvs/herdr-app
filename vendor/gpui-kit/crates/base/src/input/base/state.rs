@@ -549,6 +549,7 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(crate) deferred_scroll_offset: Option<Point<Pixels>>,
     /// Authoritative `f64` vertical scroll offset (`<= 0.0`) to preserve precision past `2^24` px.
     pub(crate) scroll_y_f64: f64,
+    pub(super) navigation_center_offset: Option<Pixels>,
     pub(crate) deferred_scroll_y_f64: Option<f64>,
     pub(crate) last_synced_handle_y: Cell<Pixels>,
     /// Authoritative `f64` scrollable height in pixels.
@@ -560,6 +561,9 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) overview_ruler_rows: std::cell::RefCell<OverviewRulerRows>,
     pub(super) scrollbar_placement: ScrollbarPlacement,
     pub(super) gutter_side: Side,
+    pub(super) overridden_lines: std::collections::BTreeSet<usize>,
+    pub(super) implementation_lines: std::collections::BTreeSet<usize>,
+    pub(super) implementation_click: Option<Rc<dyn Fn(usize, gpui::Point<gpui::Pixels>, &mut Window, &mut App)>>,
     pub(super) gutter_order: [GutterColumn; 3],
     /// The widest measured unwrapped line width and what it was measured for.
     pub(super) longest_line_width: Cell<Option<(LongestLineKey, Pixels)>>,
@@ -1080,6 +1084,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             overscroll: Overscroll::default(),
             scroll_size: gpui::size(px(0.), px(0.)),
             scroll_y_f64: 0.0,
+            navigation_center_offset: None,
             deferred_scroll_y_f64: None,
             last_synced_handle_y: Cell::new(px(0.)),
             scroll_height_f64: 0.0,
@@ -1087,6 +1092,9 @@ impl<M: InputModeKind> InputBaseState<M> {
             overview_ruler_rows: Default::default(),
             scrollbar_placement: ScrollbarPlacement::default(),
             gutter_side: Side::Left,
+            overridden_lines: Default::default(),
+            implementation_lines: Default::default(),
+            implementation_click: None,
             gutter_order: GutterColumn::DEFAULT_ORDER,
             longest_line_width: Cell::new(None),
             editor_paddings: Edges::default(),
@@ -1719,6 +1727,12 @@ impl<M: InputModeKind> InputBaseState<M> {
     pub fn cursor_surrounding_lines(mut self, lines: Option<usize>) -> Self {
         self.cursor_surrounding_lines = lines;
         self
+    }
+
+    /// Reveal a navigation target once, after wrapping and folds have been measured.
+    pub fn reveal_navigation_target(&mut self, offset: Pixels, cx: &mut Context<Self>) {
+        self.navigation_center_offset = Some(offset);
+        cx.notify();
     }
 
     /// Update [`Self::cursor_surrounding_lines`] after construction.
@@ -14264,6 +14278,18 @@ impl<M: crate::input::MultiLineMode> InputBaseState<M> {
     pub fn gutter_order(mut self, columns: impl IntoIterator<Item = GutterColumn>) -> Self {
         self.gutter_order = GutterColumn::order(columns);
         self
+    }
+
+    /// Reserve a gutter lane for clickable implementation markers.
+    pub fn on_implementation(&mut self, click: impl Fn(usize, gpui::Point<gpui::Pixels>, &mut Window, &mut App) + 'static) {
+        self.implementation_click = Some(Rc::new(click));
+    }
+
+    /// Replace the marked zero-based buffer lines.
+    pub fn set_implementation_lines(&mut self, lines: Vec<usize>, overridden: Vec<usize>, cx: &mut Context<Self>) {
+        self.overridden_lines = overridden.into_iter().collect();
+        self.implementation_lines = lines.into_iter().collect();
+        cx.notify();
     }
 
     /// See [`InputBaseState::gutter_order`].

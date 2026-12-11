@@ -1702,3 +1702,90 @@ fn hover_waits_on_a_glyph_and_stays_while_the_pointer_heads_for_the_card(cx: &mu
     assert!(popover(&mut h));
     assert_eq!(h.log(), "0:2,0:7");
 }
+
+#[gpui::test]
+fn click_implementation_marker(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, point, px};
+    let mut h = open(cx, r#"
+  init() {
+    this.log = [];
+    this.code = EditorState.new({
+      value: "alpha\nbeta",
+      lsp: { implementation: ({line, x, y}, cx) => {
+        const caret = this.code.cursor_anchor();
+        this.log.push([line, x > 12, y > caret.y].join(":"));
+        cx.notify();
+      } },
+    });
+    this.code.set_implementation_lines([1], [1]);
+  }
+"#);
+    let editor = h.editor.clone();
+    for offset in [0, 6] {
+        let y = h.context.update(|_, cx| editor.read(cx).range_to_bounds(&(offset..offset + 1)).unwrap().center().y);
+        h.context.simulate_click(point(px(40.), y), Modifiers::default());
+        h.settle();
+    }
+    assert_eq!(h.log(), "1:true:true");
+}
+
+#[gpui::test]
+fn reveal_readonly_navigation_before_layout(cx: &mut TestAppContext) {
+    use gpui::{Focusable, px};
+    let mut h = open(
+        cx,
+        r#"
+  init() {
+    this.log = [];
+    this.code = EditorState.new({ value: "val x = 1\n".repeat(100), readonly: true });
+    this.code.set_cursor({ line: 25, character: 4 });
+    this.code.on("key", () => {
+      this.code.set_cursor({ line: 26, character: 4 });
+      this.code.reveal_cursor(-10);
+      return true;
+    });
+    this.code.reveal_cursor();
+  }
+"#,
+    );
+    h.settle();
+    let editor = h.editor.clone();
+    h.context.update(|window, cx| {
+        let state = editor.read(cx);
+        assert!(state.focus_handle(cx).is_focused(window));
+        assert_eq!(state.cursor(), 254);
+        let caret = state.range_to_bounds(&(254..254)).unwrap();
+        assert!((caret.center().y - state.input_bounds().center().y).abs() < px(2.));
+    });
+    // Jump one row down within the same viewport.
+    h.context.simulate_keystrokes("ctrl-b");
+    h.settle();
+    h.context.update(|_, cx| {
+        let state = editor.read(cx);
+        assert_eq!(state.cursor(), 264);
+        let caret = state.range_to_bounds(&(264..264)).unwrap();
+        assert!((caret.center().y - state.input_bounds().center().y + px(10.)).abs() < px(2.));
+    });
+}
+
+#[gpui::test]
+fn ctrl_click_follows_definition_without_hover(cx: &mut TestAppContext) {
+    use gpui::Modifiers;
+    let mut h = open(
+        cx,
+        &definition_source(
+            r#"show_document: (params, cx) => { this.log.push(params.uri); cx.notify(); return true; },"#,
+        ),
+    );
+    let editor = h.editor.clone();
+    let target = h.context.update(|_, cx| {
+        editor.read(cx).range_to_bounds(&(5..6)).unwrap().center()
+    });
+    h.context.simulate_click(target, Modifiers {
+        control: true,
+        platform: cfg!(target_os = "macos"),
+        ..Default::default()
+    });
+    h.settle();
+    assert_eq!(h.log(), "file:///other.kt");
+}

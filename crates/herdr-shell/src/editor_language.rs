@@ -41,6 +41,7 @@ pub(crate) struct LanguageHandlers {
     pub hover: Option<Rc<ScriptHandler>>,
     pub completion: Option<Rc<ScriptHandler>>,
     pub completion_accepted: Option<Rc<ScriptHandler>>,
+    pub implementation: Option<Rc<ScriptHandler>>,
     pub definition: Option<Rc<ScriptHandler>>,
     pub code_actions: Option<Rc<ScriptHandler>>,
     pub perform_code_action: Option<Rc<ScriptHandler>>,
@@ -53,12 +54,13 @@ pub(crate) type HandlerSlot = fn(&mut LanguageHandlers) -> &mut Option<Rc<Script
 impl LanguageHandlers {
     /// The names a code editor's `lsp` option takes, each with the field it
     /// fills. The script prelude validates against these names too.
-    pub(crate) const SLOTS: [(&'static str, HandlerSlot); 7] = [
+    pub(crate) const SLOTS: [(&'static str, HandlerSlot); 8] = [
         ("hover", |handlers| &mut handlers.hover),
         ("completion", |handlers| &mut handlers.completion),
         ("completion_accepted", |handlers| {
             &mut handlers.completion_accepted
         }),
+        ("implementation", |handlers| &mut handlers.implementation),
         ("definition", |handlers| &mut handlers.definition),
         ("code_actions", |handlers| &mut handlers.code_actions),
         ("perform_code_action", |handlers| {
@@ -343,6 +345,12 @@ pub(crate) fn install(state: &Entity<EditorState>, handlers: &LanguageHandlers, 
             )
         });
     state.update(cx, |state, cx| {
+        if let Some(handler) = weak(&handlers.implementation) {
+            state.on_implementation(move |line, point, window, cx| {
+                let params = json!({ "line": line, "x": f32::from(point.x), "y": f32::from(point.y) });
+                ask::<serde_json::Value>(&handler, params, window, cx).detach();
+            });
+        }
         let lsp = state.lsp_mut();
         lsp.hover_provider = weak(&handlers.hover)
             .map(|handler| Rc::new(ScriptHover(handler)) as Rc<dyn HoverProvider>);
