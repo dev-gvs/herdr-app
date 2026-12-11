@@ -175,7 +175,8 @@ impl<M: InputModeKind> InputBaseState<M> {
             }
         }
 
-        (new_offset, new_affinity)
+        // HERDR: a column past a fold's head lands on the head.
+        (self.clamp_offset_to_visible_backward(new_offset), new_affinity)
     }
 
     /// Extend to the document edge when there is no further visual row. Plain

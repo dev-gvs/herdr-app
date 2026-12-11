@@ -170,14 +170,22 @@ impl FoldMap {
         candidates.dedup_by_key(|r| r.start_line);
         self.candidates = candidates;
 
-        // Remove any folded ranges that are no longer in candidates
-        let folded = self.folded.len();
-        self.folded.retain(|fold| {
-            self.candidates
-                .iter()
-                .any(|c| c.start_line == fold.start_line)
+        // Remove any folded ranges that are no longer in candidates.
+        // HERDR: a fold that stays takes its candidate's new end and head, so a
+        // source that sends its ranges again keeps them current while folded.
+        let before = self.folded.clone();
+        let candidates = &self.candidates;
+        self.folded.retain_mut(|fold| {
+            match candidates.iter().find(|c| c.start_line == fold.start_line) {
+                Some(candidate) => {
+                    *fold = *candidate;
+                    true
+                }
+                None => false,
+            }
         });
-        if self.folded.len() != folded {
+        if self.folded != before {
+            self.needs_rebuild = true;
             self.version = self.version.wrapping_add(1);
         }
     }
@@ -405,6 +413,17 @@ impl FoldMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folded_range_takes_its_new_candidates_end_and_head() {
+        let mut map = FoldMap::new();
+        map.set_candidates(vec![FoldRange::with_head(2, 6, 7)]);
+        map.set_folded(2, true);
+        map.set_candidates(vec![FoldRange::with_head(2, 9, 7)]);
+        assert_eq!(map.folded, vec![FoldRange::with_head(2, 9, 7)]);
+        map.set_candidates(Vec::new());
+        assert!(map.folded.is_empty());
+    }
 
     /// The per-row tables the projection used to be stored as: display row to
     /// wrap row, and wrap row to display row.

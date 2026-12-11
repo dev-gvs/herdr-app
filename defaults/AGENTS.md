@@ -1414,7 +1414,9 @@ The state also has `set_diagnostics(list)`,
 before the editor's own bindings; return true to take it, and the editor does
 nothing with it (your own Enter, Backspace or Ctrl+Y). `event.menu` is true while
 the completion or code action menu is open; leave it Enter, Tab, Escape and the arrows.
-`undo()` and `redo()` do what the editor's own keys do, for a handler that moves them. Semantic tokens move with
+`undo()` and `redo()` do what the editor's own keys do, for a handler that moves them. `set_folds([{ start, end_line }])` replaces the fold ranges (a start inside its
+line folds from there, as IntelliJ folds imports to `import ...`), `set_folded(line, folded)`
+folds one and `folded()` lists the folded start lines; a jump into folded text unfolds it. Semantic tokens move with
 edits until the next `set_semantic_tokens`, like diagnostics. A `syntax` entry is a
 color or `{ color, bold, italic, underline, strikethrough }`, so a token type such as
 `field.deprecated` can strike its text through. Positions count

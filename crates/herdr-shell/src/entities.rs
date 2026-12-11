@@ -521,6 +521,12 @@ impl EntityStore {
                 }),
                 cx,
             );
+            state.set_fold_placeholder_renderer(
+                Some(Rc::new(|_| {
+                    gpui::IntoElement::into_any_element(crate::editor_popups::FoldChip)
+                })),
+                cx,
+            );
             state
         });
         state.update(cx, |state, cx| state.set_value(options.value, window, cx));

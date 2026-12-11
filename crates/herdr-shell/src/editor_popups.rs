@@ -28,6 +28,23 @@ use crate::{
 };
 
 const ROW_PADDING: f32 = 6.;
+
+/// What a folded range shows in its place: IntelliJ's `...`, dim text on a
+/// faint chip. Clicking it unfolds, which base handles.
+#[derive(gpui::IntoElement)]
+pub(crate) struct FoldChip;
+
+impl gpui::RenderOnce for FoldChip {
+    fn render(self, _: &mut Window, cx: &mut gpui::App) -> impl gpui::IntoElement {
+        let colors = Theme::global(cx).tokens.colors;
+        div()
+            .px(px(3.))
+            .rounded(px(3.))
+            .bg(colors.muted_foreground.opacity(0.15))
+            .text_color(colors.muted_foreground)
+            .child("...")
+    }
+}
 const MENU_WIDTH: f32 = 420.;
 const MENU_ROWS: usize = 10;
 const CARD_WIDTH: f32 = 520.;

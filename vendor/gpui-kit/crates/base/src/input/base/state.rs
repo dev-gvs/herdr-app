@@ -576,6 +576,8 @@ pub struct InputBaseState<M: InputModeKind> {
     projected_editor_style: InputEditorStyle,
     pub(super) fold_placeholder_renderer: Option<FoldPlaceholderRenderer>,
     pub(super) fold_background: Option<Hsla>,
+    /// HERDR: fold ranges the host supplies in place of the highlighter's.
+    host_folds: Option<Vec<crate::input::FoldRange>>,
     pub(super) accessibility: Option<InputAccessibility>,
     /// What paints in place of Base's editor scrollbar, when a consumer
     /// supplies its own.
@@ -1096,6 +1098,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             projected_editor_style: InputEditorStyle::default(),
             fold_placeholder_renderer: None,
             fold_background: None,
+            host_folds: None,
             accessibility: None,
             scrollbar_renderer: None,
             diagnostic_popover: None,
@@ -1261,6 +1264,17 @@ impl<M: InputModeKind> InputBaseState<M> {
         renderer: Option<crate::input::EditorScrollbarRenderer>,
     ) {
         self.scrollbar_renderer = renderer;
+    }
+
+    /// HERDR: fold ranges from the host, for a language whose highlighter
+    /// has none or whose folds the host knows better. They replace the
+    /// highlighter's until the next call; a range already folded stays folded.
+    pub fn set_fold_ranges(&mut self, ranges: Vec<crate::input::FoldRange>, cx: &mut Context<Self>) {
+        if self.mode.is_folding() {
+            self.display_map.set_fold_candidates(ranges.clone());
+        }
+        self.host_folds = Some(ranges);
+        cx.notify();
     }
 
     pub fn apply_highlighter_fold_candidates(
@@ -2117,12 +2131,13 @@ impl<M: InputModeKind> InputBaseState<M> {
             {
                 let visual_end = logical_start + range.end;
                 if offset != visual_end {
-                    return visual_end;
+                    return self.clamp_offset_to_visible_backward(visual_end);
                 }
             }
         }
 
-        logical_end
+        // HERDR: on a fold's first line, the end is its head.
+        self.clamp_offset_to_visible_backward(logical_end)
     }
 
     /// Get indent string of next line.
@@ -3979,7 +3994,8 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// caret one row below the pointer.
     pub(crate) fn index_for_mouse_position(&self, position: Point<Pixels>) -> (usize, bool) {
         let (offset, line_end_affinity, _) = self.resolve_mouse_position(position);
-        (offset, line_end_affinity)
+        // HERDR: past a fold's head the row shows only its placeholder.
+        (self.clamp_offset_to_visible_backward(offset), line_end_affinity)
     }
 
     /// Resolve a mouse position to a text offset, the caret affinity to use for it, and
@@ -4253,32 +4269,40 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.offset_from_utf16(range_utf16.start)..self.offset_from_utf16(range_utf16.end)
     }
 
-    /// If offset falls on a hidden (folded) line, clamp backward to the end of
-    /// the fold header line (last visible position before the fold).
-    fn clamp_offset_to_visible_backward(&self, offset: usize) -> usize {
-        let line = self.text.offset_to_point(offset).row;
-        if self.display_map.is_buffer_line_hidden(line) {
-            for fold in self.display_map.folded_ranges() {
-                if line > fold.start_line && line <= fold.end_line {
-                    return self.text.line_end_offset(fold.start_line);
-                }
-            }
-        }
-        offset
+    /// HERDR: the offsets a fold hides, exclusive at both ends: from the end of
+    /// its first line, or its head, to the start of its last line. Both ends
+    /// are visible caret positions.
+    fn fold_hidden_range(&self, fold: &crate::input::FoldRange) -> Range<usize> {
+        let line_start = self.text.line_start_offset(fold.start_line);
+        let line_end = self.text.line_end_offset(fold.start_line);
+        let start = fold.head.map_or(line_end, |head| (line_start + head).min(line_end));
+        let end = if fold.end_line < self.text.lines_len() {
+            self.text.line_start_offset(fold.end_line)
+        } else {
+            self.text.len()
+        };
+        start..end.max(start)
     }
 
-    /// If offset falls on a hidden (folded) line, clamp forward to the start of
-    /// the fold end line (first visible position after the fold).
+    /// The folded range hiding `offset`, as its hidden offsets.
+    fn hidden_by_fold(&self, offset: usize) -> Option<Range<usize>> {
+        self.display_map
+            .folded_ranges()
+            .iter()
+            .map(|fold| self.fold_hidden_range(fold))
+            .find(|hidden| offset > hidden.start && offset < hidden.end)
+    }
+
+    /// If offset is hidden by a fold, clamp backward to the last visible
+    /// position before it: the end of the fold's first line, or its head.
+    pub(super) fn clamp_offset_to_visible_backward(&self, offset: usize) -> usize {
+        self.hidden_by_fold(offset).map_or(offset, |hidden| hidden.start)
+    }
+
+    /// If offset is hidden by a fold, clamp forward to the start of the fold's
+    /// last line (first visible position after the fold).
     fn clamp_offset_to_visible_forward(&self, offset: usize) -> usize {
-        let line = self.text.offset_to_point(offset).row;
-        if self.display_map.is_buffer_line_hidden(line) {
-            for fold in self.display_map.folded_ranges() {
-                if line > fold.start_line && line <= fold.end_line {
-                    return self.text.line_start_offset(fold.end_line);
-                }
-            }
-        }
-        offset
+        self.hidden_by_fold(offset).map_or(offset, |hidden| hidden.end)
     }
 
     /// Clip a cursor/selection offset without splitting a CRLF newline. This does
@@ -4962,6 +4986,11 @@ impl<M: InputModeKind> InputBaseState<M> {
             return;
         };
 
+        if let Some(ranges) = &self.host_folds {
+            self.display_map.set_fold_candidates(ranges.clone());
+            return;
+        }
+
         let highlighter = highlighter_rc.borrow();
         let Some(highlighter) = highlighter.as_ref() else {
             return;
@@ -4974,7 +5003,8 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// Incrementally update fold candidates after a text edit.
     /// Only traverses the edited region of the syntax tree instead of the full tree.
     fn update_fold_candidates_incremental(&mut self, edit_range: &Range<usize>, new_text: &str) {
-        if !self.mode.is_folding() {
+        // HERDR: the host sends its ranges again after an edit.
+        if !self.mode.is_folding() || self.host_folds.is_some() {
             return;
         }
 
@@ -10831,6 +10861,60 @@ mod tests {
     /// either of them opens nothing. Nested folds all open at once, sibling
     /// folds stay closed, and the opened ranges stay fold candidates.
     #[gpui::test]
+    fn a_fold_head_hides_the_rest_of_its_line_from_the_caret(cx: &mut TestAppContext) {
+        use crate::input::{FoldRange, Position};
+
+        let view = InputView::<EditorMode>::new(cx);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        let input = view.input;
+        // `import a`..`import c` fold to `import ...`; line 3 ends the fold.
+        let text = "import a\nimport b\nimport c\n\nfun f() {}";
+        cx.update(|window, cx| {
+            input.update(cx, |state, cx| {
+                state.set_value(text, window, cx);
+                state.set_fold_ranges(vec![FoldRange::with_head(0, 3, 7)], cx);
+                assert!(state.set_folded(0, true, cx));
+            });
+        });
+        cx.update(|_, cx| {
+            input.update(cx, |state, cx| {
+                // The head itself and the start of the end line stay reachable.
+                assert_eq!(state.clamp_offset_to_visible_backward(7), 7);
+                assert_eq!(state.clamp_offset_to_visible_backward(8), 7);
+                assert_eq!(state.clamp_offset_to_visible_forward(8), 27);
+                assert_eq!(state.clamp_offset_to_visible_backward(27), 27);
+                assert_eq!(state.end_of_line_at(0, false), 7);
+                // A position past the head opens the fold.
+                assert!(state.unfold_at(Position::new(0, 8), cx));
+                assert!(!state.display_map.is_folded_at(0));
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn host_fold_ranges_outlive_the_first_render(cx: &mut TestAppContext) {
+        use crate::input::FoldRange;
+
+        let view = InputView::<EditorMode>::new(cx);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        let input = view.input;
+        cx.update(|window, cx| {
+            input.update(cx, |state, cx| {
+                state.set_value("a\nb\nc\nd", window, cx);
+                state.set_fold_ranges(vec![FoldRange::new(0, 3)], cx);
+                state.set_folded(0, true, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            input.read_with(cx, |state, _| {
+                assert!(state.display_map.is_folded_at(0));
+                assert!(state.display_map.is_buffer_line_hidden(1));
+            });
+        });
+    }
+
+    #[gpui::test]
     fn test_unfold_at(cx: &mut TestAppContext) {
         use crate::input::{FoldRange, Position};
 
@@ -14425,12 +14509,19 @@ impl InputBaseState<crate::input::EditorMode> {
         let offset = self.text.position_to_offset(&position.into());
         let line = self.text.offset_to_point(offset).row;
         // A fold hides start_line + 1 ..= end_line - 1, so a line is hidden
-        // exactly when some folded range strictly contains it.
+        // exactly when some folded range strictly contains it. HERDR: a fold
+        // with a head also hides the rest of its first line.
         let covering: Vec<usize> = self
             .display_map
             .folded_ranges()
             .iter()
-            .filter(|fold| line > fold.start_line && line < fold.end_line)
+            .filter(|fold| {
+                line > fold.start_line && line < fold.end_line
+                    || fold.head.is_some() && {
+                        let hidden = self.fold_hidden_range(fold);
+                        offset > hidden.start && offset < hidden.end
+                    }
+            })
             .map(|fold| fold.start_line)
             .collect();
         if covering.is_empty() {
