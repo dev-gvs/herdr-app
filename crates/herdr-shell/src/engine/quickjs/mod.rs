@@ -4114,6 +4114,57 @@ impl ShellRuntime {
         scheduler::drain_runtime_jobs(self, window, cx);
     }
 
+    // HERDR: a code editor's key handler, asked before the editor's own key
+    // bindings; true when it took the key.
+    pub(super) fn dispatch_editor_key(
+        self: &Rc<Self>,
+        handler: &Persistent<Function<'static>>,
+        owner: &InputCallbackOwner,
+        keystroke: &gpui::Keystroke,
+        menu: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        if owner
+            .application
+            .as_ref()
+            .is_some_and(|application| !application.is_active())
+        {
+            return false;
+        }
+        let view = owner.view.as_ref().and_then(WeakEntity::upgrade);
+        let (_guard, generation) = scope::enter_with_application(
+            self,
+            window,
+            cx,
+            ScopePhase::Event,
+            view,
+            owner.policy.clone(),
+            owner.application.clone(),
+        );
+        let result = self.with_js(|ctx| {
+            let payload = Object::new(ctx.clone())?;
+            payload.set("key", keystroke.key.as_str())?;
+            payload.set("keystroke", script_keystroke(keystroke))?;
+            match keystroke.key_char.as_deref() {
+                Some(char) => payload.set("key_char", char)?,
+                None => payload.set("key_char", rquickjs::Undefined)?,
+            }
+            payload.set("modifiers", modifiers_object(ctx, keystroke.modifiers)?)?;
+            payload.set("menu", menu)?;
+            handler.clone().restore(ctx)?.call::<_, bool>((
+                payload,
+                context_object(ctx, ContextBinding::Call(generation))?,
+            ))
+        });
+        let taken = result.unwrap_or_else(|error| {
+            tracing::error!("error in editor key handler: {error}");
+            false
+        });
+        scheduler::drain_runtime_jobs(self, window, cx);
+        taken
+    }
+
     /// Delivers a slider event to a long-lived script subscription.
     ///
     /// The value is the whole payload rather than a field of an object,
@@ -7443,10 +7494,14 @@ globalThis.__gpui = (() => {
           show_completions: () => write("show_completions"),
           show_code_actions: () => write("show_code_actions"),
           go_to_definition: () => write("go_to_definition"),
+          undo: () => write("undo"),
+          redo: () => write("redo"),
           on: (event, handler) =>
             event === "cursor"
               ? __editor_on_cursor(handle, (json, cx) => handler(JSON.parse(json), cx))
-              : __editor_on(handle, String(event), handler),
+              : event === "key"
+                ? __editor_on_key(handle, (payload, cx) => handler(payload, cx) === true)
+                : __editor_on(handle, String(event), handler),
           set_tab_size: (tab_size, hard_tabs = false) =>
             __editor_set_tab_size(handle, Number(tab_size), Boolean(hard_tabs)),
           focus: () => __editor_focus(handle),

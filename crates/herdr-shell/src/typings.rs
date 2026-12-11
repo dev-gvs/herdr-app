@@ -3336,8 +3336,13 @@ const BASE: &str = r#"  /** A row. */
     show_completions(): void;
     show_code_actions(): void;
     go_to_definition(): void;
+    /** What the editor's own undo and redo keys do, for a key handler that moves them; only while it has the keyboard. */
+    undo(): void;
+    redo(): void;
     /** `cursor` fires when the caret or the selection moves. */
     on(event: "cursor", handler: (event: { position: EditorPosition; selection: EditorRange | null }, cx: Context) => void): boolean;
+    /** Every key while the editor has the keyboard, before the editor's own bindings (backspace, enter, ctrl-y...). Return true to take it: the editor then does nothing with it. `menu` is true while the completion or code action menu is open, which uses enter, tab, escape and the arrows. */
+    on(event: "key", handler: (event: import("gpui-kit").KeyEvent & { menu: boolean }, cx: Context) => boolean | void): boolean;
     on(event: "change" | "submit" | "focus" | "blur" | "paste_other", handler: (event: InputEvent, cx: Context) => void): boolean;
     /** Changes the indent once the file's style is known. `hard_tabs` defaults to false. */
     set_tab_size(tab_size: number, hard_tabs?: boolean): void;
@@ -3382,9 +3387,11 @@ const BASE: &str = r#"  /** A row. */
        * code uses string, quote uses comment, and link URLs use function.
        * Headings and strong text are bold. Emphasis is italic and inherits
        * the editor foreground unless given its own color.
-       * Values are concrete hex colors. Built-in syntax colors use a dark palette.
+       * Values are concrete hex colors, or `{ color?, bold?, italic?,
+       * underline?, strikethrough? }`. A dotted name (`field.deprecated`) falls
+       * back to its first part when unset. Built-in syntax colors use a dark palette.
        * Unspecified editor UI colors follow the theme. */
-      syntax?: Record<string, string>;
+      syntax?: Record<string, string | { color?: string; bold?: boolean; italic?: boolean; underline?: boolean; strikethrough?: boolean }>;
     }) => EditorState;
   };
   export const Editor: { new: (state: EditorState) => NativeElement };

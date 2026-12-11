@@ -199,9 +199,31 @@ pub(crate) struct EditorOptions {
     /// Columns per tab and spaces per indent; checked before it reaches the state.
     pub tab_size: f64,
     pub hard_tabs: bool,
-    pub syntax: HashMap<String, String>,
+    pub syntax: HashMap<String, SyntaxValue>,
     pub font_family: Option<String>,
     pub font_size: Option<f32>,
+}
+
+// HERDR: a syntax entry is a color, or a color with font styles.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+pub(crate) enum SyntaxValue {
+    Color(String),
+    Style(SyntaxStyleSpec),
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SyntaxStyleSpec {
+    pub color: Option<String>,
+    #[serde(default)]
+    pub bold: bool,
+    #[serde(default)]
+    pub italic: bool,
+    #[serde(default)]
+    pub underline: bool,
+    #[serde(default)]
+    pub strikethrough: bool,
 }
 
 impl Default for EditorOptions {
@@ -543,6 +565,42 @@ impl EntityStore {
         let accepted = handlers.completion_accepted.as_ref().map(Rc::downgrade);
         popups.update(cx, |popups, _| popups.set_completion_accepted(accepted));
         *language = handlers;
+        true
+    }
+
+    /// Intercepts rather than listening for key-down: the editor's own key
+    /// bindings run before key-down listeners, so a listener would never see
+    /// backspace, enter or ctrl-y in time to replace what they do.
+    pub(crate) fn subscribe_editor_key(
+        &mut self,
+        handle: EntityHandle,
+        cx: &mut App,
+        handler: impl Fn(&gpui::Keystroke, bool, &mut Window, &mut App) -> bool + 'static,
+    ) -> bool {
+        let Some(Record::Editor {
+            state,
+            subscriptions,
+            ..
+        }) = self.record_mut(handle)
+        else {
+            return false;
+        };
+        let focus = gpui::Focusable::focus_handle(state.read(cx), cx);
+        let weak = state.downgrade();
+        subscriptions.push(cx.intercept_keystrokes(move |event, window, cx| {
+            if !focus.is_focused(window) {
+                return;
+            }
+            // Enter, Tab and the arrows belong to an open menu, so a handler
+            // that replaces them has to know when one is up.
+            let menu = weak.upgrade().is_some_and(|state| {
+                let state = state.read(cx);
+                state.completion_menu_state().open || state.code_action_menu_state().open
+            });
+            if handler(&event.keystroke, menu, window, cx) {
+                cx.stop_propagation();
+            }
+        }));
         true
     }
 
