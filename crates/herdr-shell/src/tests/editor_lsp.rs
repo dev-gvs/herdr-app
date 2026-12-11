@@ -1470,6 +1470,56 @@ export default class Code extends View {{
 }
 
 #[gpui::test]
+fn a_key_handler_takes_keys_before_the_editor_bindings(cx: &mut TestAppContext) {
+    let mut h = open(
+        cx,
+        r#"
+  init() {
+    this.log = [];
+    this.code = EditorState.new({ value: "ab" });
+    this.code.on("key", (event, cx) => {
+      this.log.push(event.keystroke);
+      cx.notify();
+      if (event.key === "backspace") {
+        this.code.apply_edits([{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, newText: "<" }]);
+        return true;
+      }
+      return false;
+    });
+  }
+"#,
+    );
+    let editor = h.editor.clone();
+    h.focus();
+    h.context
+        .update(|_, cx| editor.update(cx, |state, cx| state.set_selected_range(2..2, cx)));
+    h.settle();
+    h.context.simulate_keystrokes("backspace");
+    h.settle();
+    assert_eq!(h.text(), "<ab", "the handler replaced backspace; the editor deleted nothing");
+    h.context.simulate_keystrokes("c");
+    h.settle();
+    assert_eq!(h.text(), "<abc", "a key the handler passes on still types");
+    assert_eq!(h.log(), "backspace,c");
+}
+
+#[gpui::test]
+fn a_key_handler_hears_nothing_while_the_editor_is_unfocused(cx: &mut TestAppContext) {
+    let mut h = open(
+        cx,
+        r#"
+  init() {
+    this.log = [];
+    this.code = EditorState.new({ value: "" });
+    this.code.on("key", (event, cx) => { this.log.push(event.key); cx.notify(); return true; });
+  }
+"#,
+    );
+    h.context.simulate_keystrokes("x");
+    assert_eq!(h.log(), "");
+}
+
+#[gpui::test]
 fn semantic_tokens_follow_edits_until_the_next_set(cx: &mut TestAppContext) {
     let mut h = open(
         cx,
@@ -1497,4 +1547,60 @@ fn semantic_tokens_follow_edits_until_the_next_set(cx: &mut TestAppContext) {
             .collect::<Vec<_>>()
     });
     assert_eq!(starts, [1, 2], "a new line above moved both keywords down");
+}
+
+#[gpui::test]
+fn a_key_handler_knows_when_a_menu_is_open(cx: &mut TestAppContext) {
+    let mut h = open(
+        cx,
+        r#"
+  init() {
+    this.log = [];
+    this.code = EditorState.new({ value: "x", lsp: { completion: () => [{ label: "xylophone" }] } });
+    this.code.on("key", (event, cx) => { this.log.push(`${event.key}:${event.menu}`); cx.notify(); return false; });
+  }
+"#,
+    );
+    let editor = h.editor.clone();
+    h.focus();
+    h.context
+        .update(|_, cx| editor.update(cx, |state, cx| state.set_selected_range(1..1, cx)));
+    h.context.simulate_keystrokes("right");
+    h.context
+        .update(|window, cx| editor.update(cx, |state, cx| state.show_completions(window, cx)));
+    h.settle();
+    h.context.simulate_keystrokes("enter");
+    h.settle();
+    assert_eq!(h.log(), "right:false,enter:true");
+    assert_eq!(h.text(), "xylophone", "the menu still got enter");
+}
+
+#[gpui::test]
+fn a_key_handler_can_move_redo_to_another_key(cx: &mut TestAppContext) {
+    let mut h = open(
+        cx,
+        r#"
+  init() {
+    this.log = [];
+    this.code = EditorState.new({ value: "" });
+    this.code.on("key", (event) => {
+      if (event.keystroke === "ctrl-shift-z") { this.code.redo(); return true; }
+      if (event.keystroke === "ctrl-y") return true;
+      return false;
+    });
+  }
+"#,
+    );
+    h.focus();
+    h.context.simulate_keystrokes("a");
+    h.settle();
+    h.context.simulate_keystrokes("ctrl-z");
+    h.settle();
+    assert_eq!(h.text(), "");
+    h.context.simulate_keystrokes("ctrl-y");
+    h.settle();
+    assert_eq!(h.text(), "", "ctrl-y no longer redoes");
+    h.context.simulate_keystrokes("ctrl-shift-z");
+    h.settle();
+    assert_eq!(h.text(), "a");
 }

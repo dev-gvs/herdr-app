@@ -532,17 +532,29 @@ pub fn install(ctx: &Ctx<'_>, module: &Object<'_>, runtime: Weak<ShellRuntime>) 
                     options.tab_size,
                     options.hard_tabs,
                 )?;
+                let color = |value: &str| {
+                    crate::value::Bridged::Str(value.to_owned())
+                        .as_color()
+                        .map_err(|error| Exception::throw_type(&ctx, &error.to_string()))
+                };
                 let mut colors = std::collections::HashMap::new();
                 for (name, value) in &options.syntax {
-                    let color = crate::value::Bridged::Str(value.clone())
-                        .as_color()
-                        .map_err(|error| Exception::throw_type(&ctx, &error.to_string()))?;
-                    colors.insert(name.clone(), color);
+                    let style = match value {
+                        crate::entities::SyntaxValue::Color(value) => color(value)?.into(),
+                        crate::entities::SyntaxValue::Style(spec) => crate::syntax::SyntaxStyle {
+                            color: spec.color.as_deref().map(color).transpose()?,
+                            bold: spec.bold,
+                            italic: spec.italic,
+                            underline: spec.underline,
+                            strikethrough: spec.strikethrough,
+                        },
+                    };
+                    colors.insert(name.clone(), style);
                 }
                 let diagnostic = |severity: &str| {
                     colors
                         .get(&format!("diagnostic.{severity}"))
-                        .copied()
+                        .and_then(|style| style.color)
                         .unwrap_or_default()
                 };
                 let diagnostics = gpui_base::input::DiagnosticColors {
@@ -762,6 +774,43 @@ pub fn install(ctx: &Ctx<'_>, module: &Object<'_>, runtime: Weak<ShellRuntime>) 
                             runtime.dispatch_editor_call(&saved, &owner, json, None, window, cx);
                         },
                     )
+                })
+                .ok_or_else(|| {
+                    Exception::throw_type(
+                        &ctx,
+                        "on(...) needs a live host call; subscribe from init() or an event handler",
+                    )
+                })?;
+                if !subscribed {
+                    return Err(Exception::throw_type(
+                        &ctx,
+                        "this editor state has been released",
+                    ));
+                }
+                Ok(true)
+            },
+        ),
+    )?;
+
+    let subscribe_key = runtime.clone();
+    globals.set(
+        "__editor_on_key",
+        Func::from(
+            move |ctx: Ctx<'_>, handle: EntityHandle, handler: Handler| -> JsResult<bool> {
+                let saved = handler.0;
+                let dispatch = subscribe_key.clone();
+                let store = alive(&ctx, &subscribe_key)?;
+                let owner = InputCallbackOwner {
+                    policy: scope::policy(),
+                    application: scope::current_application_generation(),
+                    view: scope::current_view().map(|view| view.downgrade()),
+                };
+                let subscribed = scope::with_current_app(|cx| {
+                    store.entities().subscribe_editor_key(handle, cx, move |keystroke, menu, window, cx| {
+                        dispatch.upgrade().is_some_and(|runtime| {
+                            runtime.dispatch_editor_key(&saved, &owner, keystroke, menu, window, cx)
+                        })
+                    })
                 })
                 .ok_or_else(|| {
                     Exception::throw_type(
@@ -1723,6 +1772,16 @@ fn editor_write(
         }),
         "go_to_definition" => scope::with_current(|window, cx| {
             state.update(cx, |state, cx| state.go_to_definition_at_cursor(window, cx));
+            Ok(())
+        }),
+        // Base keeps its history replay to its own actions, so these go the way
+        // a key bound to them would: to the focused editor.
+        "undo" | "redo" => scope::with_current(|window, cx| {
+            let name = if what == "undo" { "input::Undo" } else { "input::Redo" };
+            let focused = gpui::Focusable::focus_handle(state.read(cx), cx).is_focused(window);
+            if focused && let Ok(action) = cx.build_action(name, None) {
+                window.dispatch_action(action, cx);
+            }
             Ok(())
         }),
         _ => None,

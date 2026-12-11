@@ -314,18 +314,37 @@ fn brace_fold_ranges(text: &str) -> Vec<FoldRange> {
 
 /// HERDR: semantic overrides fall back to readable, dark-editor defaults.
 #[derive(Default)]
-pub(crate) struct SyntaxStyles(pub std::collections::HashMap<String, gpui::Hsla>);
+pub(crate) struct SyntaxStyles(pub std::collections::HashMap<String, SyntaxStyle>);
+
+/// What a script gives one syntax name: a color, font styles, or both.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct SyntaxStyle {
+    pub color: Option<gpui::Hsla>,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strikethrough: bool,
+}
+
+impl From<gpui::Hsla> for SyntaxStyle {
+    fn from(color: gpui::Hsla) -> Self {
+        Self { color: Some(color), ..Default::default() }
+    }
+}
 
 impl HighlightStyleResolver for SyntaxStyles {
     fn style(&self, name: &str) -> Option<HighlightStyle> {
         let root = name.split('.').next()?;
         let fallback = markup_fallback(root);
-        let color = self
+        let entry = self
             .0
             .get(name)
             .or_else(|| self.0.get(root))
             .or_else(|| fallback.and_then(|fallback| self.0.get(fallback)))
             .copied()
+            .unwrap_or_default();
+        let color = entry
+            .color
             .or_else(|| {
                 let rgb = match fallback.unwrap_or(root) {
                     "comment" => 0x7f848e,
@@ -341,12 +360,28 @@ impl HighlightStyleResolver for SyntaxStyles {
                 };
                 Some(gpui::rgb(rgb).into())
             });
-        let font_weight = matches!(root, "heading" | "strong").then_some(gpui::FontWeight::BOLD);
-        let font_style = (root == "emphasis").then_some(gpui::FontStyle::Italic);
-        (color.is_some() || font_weight.is_some() || font_style.is_some()).then(|| HighlightStyle {
+        let font_weight = (entry.bold || matches!(root, "heading" | "strong"))
+            .then_some(gpui::FontWeight::BOLD);
+        let font_style = (entry.italic || root == "emphasis").then_some(gpui::FontStyle::Italic);
+        let underline = entry.underline.then(|| gpui::UnderlineStyle {
+            thickness: gpui::px(1.),
+            ..Default::default()
+        });
+        let strikethrough = entry.strikethrough.then(|| gpui::StrikethroughStyle {
+            thickness: gpui::px(1.),
+            ..Default::default()
+        });
+        (color.is_some()
+            || font_weight.is_some()
+            || font_style.is_some()
+            || underline.is_some()
+            || strikethrough.is_some())
+        .then(|| HighlightStyle {
             color,
             font_weight,
             font_style,
+            underline,
+            strikethrough,
             ..Default::default()
         })
     }
@@ -380,8 +415,8 @@ mod tests {
 
     #[test]
     fn semantic_overrides_and_nested_names_resolve() {
-        let color = gpui::rgb(0xc678dd).into();
-        let styles = SyntaxStyles(HashMap::from([("string".into(), color)]));
+        let color: gpui::Hsla = gpui::rgb(0xc678dd).into();
+        let styles = SyntaxStyles(HashMap::from([("string".into(), color.into())]));
         assert_eq!(styles.style("string.escape").unwrap().color, Some(color));
         assert!(styles.style("keyword").is_some());
         assert!(find_syntax("rust").is_some());
@@ -437,9 +472,9 @@ mod tests {
 
     #[test]
     fn markdown_names_follow_code_colors_and_set_weight() {
-        let keyword = gpui::rgb(0x112233).into();
-        let heading = gpui::rgb(0x445566).into();
-        let styles = SyntaxStyles(HashMap::from([("keyword".into(), keyword)]));
+        let keyword: gpui::Hsla = gpui::rgb(0x112233).into();
+        let heading: gpui::Hsla = gpui::rgb(0x445566).into();
+        let styles = SyntaxStyles(HashMap::from([("keyword".into(), keyword.into())]));
         let style = styles.style("heading").unwrap();
         assert_eq!(style.color, Some(keyword));
         assert_eq!(style.font_weight, Some(gpui::FontWeight::BOLD));
@@ -450,9 +485,23 @@ mod tests {
         assert!(styles.style("code").unwrap().color.is_some());
 
         let styles = SyntaxStyles(HashMap::from([
-            ("keyword".into(), keyword),
-            ("heading".into(), heading),
+            ("keyword".into(), keyword.into()),
+            ("heading".into(), heading.into()),
         ]));
         assert_eq!(styles.style("heading").unwrap().color, Some(heading));
+    }
+
+    #[test]
+    fn a_syntax_entry_can_carry_font_styles() {
+        let color: gpui::Hsla = gpui::rgb(0x5f826b).into();
+        let styles = SyntaxStyles(HashMap::from([
+            ("doc".into(), SyntaxStyle { color: Some(color), italic: true, ..Default::default() }),
+            ("field.deprecated".into(), SyntaxStyle { strikethrough: true, ..Default::default() }),
+        ]));
+        let doc = styles.style("doc").unwrap();
+        assert_eq!((doc.color, doc.font_style), (Some(color), Some(gpui::FontStyle::Italic)));
+        let deprecated = styles.style("field.deprecated").unwrap();
+        assert!(deprecated.strikethrough.is_some());
+        assert_eq!(deprecated.color, None, "no color of its own: the text keeps the foreground");
     }
 }

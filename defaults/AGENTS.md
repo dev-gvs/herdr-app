@@ -1409,8 +1409,15 @@ The state also has `set_diagnostics(list)`,
 `set_semantic_tokens([{ range, type }])`, `apply_edits(edits)`, `cursor()`,
 `selection()`, `set_cursor(position)`, `set_selection(range)`,
 `on("cursor", ({ position, selection }, cx) => …)`, and for your own keys
-`show_completions()`, `show_code_actions()`, `go_to_definition()`. Semantic tokens move with edits until the next
-`set_semantic_tokens`, like diagnostics. Positions count
+`show_completions()`, `show_code_actions()`, `go_to_definition()`.
+`on("key", (event, cx) => …)` hears every key while the editor has the keyboard,
+before the editor's own bindings; return true to take it, and the editor does
+nothing with it (your own Enter, Backspace or Ctrl+Y). `event.menu` is true while
+the completion or code action menu is open; leave it Enter, Tab, Escape and the arrows.
+`undo()` and `redo()` do what the editor's own keys do, for a handler that moves them. Semantic tokens move with
+edits until the next `set_semantic_tokens`, like diagnostics. A `syntax` entry is a
+color or `{ color, bold, italic, underline, strikethrough }`, so a token type such as
+`field.deprecated` can strike its text through. Positions count
 code points, LSP's `utf-32`: ask the server for it in `general.positionEncodings`.
 Don't advertise `snippetSupport`: the editor inserts text as it comes.
 The full surface is in `gpui-kit.d.ts` next to this file.
