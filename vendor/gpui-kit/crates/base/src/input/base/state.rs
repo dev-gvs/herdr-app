@@ -3998,6 +3998,34 @@ impl<M: InputModeKind> InputBaseState<M> {
         (self.clamp_offset_to_visible_backward(offset), line_end_affinity)
     }
 
+    /// HERDR: the offset of the glyph under the pointer; `None` past a row's end, on a spacer,
+    /// over a fold's placeholder or below the text, where a hover has no symbol to describe.
+    pub(crate) fn offset_over_text(&self, position: Point<Pixels>) -> Option<usize> {
+        let (bounds, last_layout) = (self.last_bounds.as_ref()?, self.last_layout.as_ref()?);
+        let inner = position - bounds.origin - point(last_layout.text_origin_x, px(0.));
+        let mut top = last_layout.visible_top;
+        for (vi, line_layout) in last_layout.lines.iter().enumerate() {
+            let (spacer_above, spacer_below) = last_layout.spacers(vi);
+            top += spacer_above;
+            let height = line_layout.size(last_layout.line_height).height;
+            let pos = inner - point(px(0.), top);
+            if pos.y < px(0.) {
+                return None;
+            }
+            if pos.y < height {
+                let index = line_layout.index_for_position(pos, last_layout)?;
+                let offset = self.resolve_index(last_layout.visible_line_byte_offsets[vi] + index);
+                let folded = self.display_map.folded_ranges().iter().any(|fold| {
+                    let hidden = self.fold_hidden_range(fold);
+                    hidden.start <= offset && offset < hidden.end
+                });
+                return (!folded && offset < self.text.len()).then_some(offset);
+            }
+            top += height + spacer_below;
+        }
+        None
+    }
+
     /// Resolve a mouse position to a text offset, the caret affinity to use for it, and
     /// how many columns the pointer sits past the end of that row.
     ///

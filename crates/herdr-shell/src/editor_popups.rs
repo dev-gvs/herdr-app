@@ -807,7 +807,14 @@ impl Render for EditorPopups {
             .with_priority(PRIORITY)
         });
         let info = info.map(|bounds| {
-            let element = self.info_card(hover_content, diagnostic, &tokens, cx);
+            let state = self.state.downgrade();
+            let element = div()
+                .on_children_prepainted(move |bounds, _, cx| {
+                    if let Some(&card) = bounds.first() {
+                        state.update(cx, |state, _| state.set_hover_card_bounds(card)).ok();
+                    }
+                })
+                .child(self.info_card(hover_content, diagnostic, &tokens, cx));
             anchor.get_or_insert(bounds.origin);
             // Above the line when the card fits, so it doesn't cover the code
             // being read under the pointer.

@@ -1635,3 +1635,70 @@ fn a_script_folds_imports_from_inside_their_first_line(cx: &mut TestAppContext) 
     assert!(!head, "the line after the imports ends the fold and stays");
     assert_eq!(h.log(), "[2]");
 }
+
+#[gpui::test]
+fn hover_waits_on_a_glyph_and_stays_while_the_pointer_heads_for_the_card(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, point, px};
+    use std::time::Duration;
+
+    let mut h = open(
+        cx,
+        r#"
+  init() {
+    this.log = [];
+    this.code = EditorState.new({
+      value: "alpha beta\nx",
+      lsp: {
+        hover: async ({ position }, cx) => {
+          this.log.push(position.line + ":" + position.character);
+          cx.notify();
+          return { contents: { kind: "markdown", value: "**doc** wide enough to reach past both words" } };
+        },
+      },
+    });
+  }
+"#,
+    );
+    let editor = h.editor.clone();
+    let center = |h: &mut Harness, offset: usize| {
+        h.context.update(|_, cx| {
+            editor
+                .read(cx)
+                .range_to_bounds(&(offset..offset + 1))
+                .expect("laid out")
+                .center()
+        })
+    };
+    let popover = |h: &mut Harness| h.context.update(|_, cx| editor.read(cx).hover_popover().is_some());
+    let mut rest = |h: &mut Harness, ms: u64| {
+        h.context.executor().advance_clock(Duration::from_millis(ms));
+        h.settle();
+    };
+    let alpha = center(&mut h, 2);
+    let line_end = point(alpha.x + px(400.), alpha.y);
+
+    h.context.simulate_mouse_move(line_end, None, Modifiers::default());
+    rest(&mut h, 600);
+    assert!(!popover(&mut h), "past the line's end there is no symbol to describe");
+
+    h.context.simulate_mouse_move(alpha, None, Modifiers::default());
+    rest(&mut h, 400);
+    assert!(!popover(&mut h), "Studio waits 500 ms");
+    rest(&mut h, 200);
+    assert!(popover(&mut h));
+
+    // The card is below line 0; heading down-right for it, the pointer crosses `beta`.
+    let b = center(&mut h, 6);
+    h.context.simulate_mouse_move(point(b.x, alpha.y + px(4.)), None, Modifiers::default());
+    rest(&mut h, 600);
+    assert!(popover(&mut h), "heading for the card keeps it open");
+    assert_eq!(h.log(), "0:2", "and asks about nothing on the way");
+
+    let beta = center(&mut h, 7);
+    h.context.simulate_mouse_move(point(beta.x, alpha.y - px(4.)), None, Modifiers::default());
+    h.settle();
+    assert!(!popover(&mut h), "another symbol closes the card at once");
+    rest(&mut h, 600);
+    assert!(popover(&mut h));
+    assert_eq!(h.log(), "0:2,0:7");
+}
