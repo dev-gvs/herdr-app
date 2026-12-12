@@ -1316,6 +1316,27 @@ impl Element for Inline {
             window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
         }
 
+        if let Some(range) = &hovered_link
+            && let Some(view) = GlobalState::global(cx).text_view_state()
+        {
+            let style = &view.read(cx).text_view_style;
+            if style.link_underline == super::style::LinkUnderline::Hover {
+                let bounds = text_layout.bounds();
+                let glyphs = glyph_boxes(&text_layout, window.text_style().text_align, bounds.size.width);
+                let height = text_layout.line_height();
+                for (row, left, right) in range_boxes(&glyphs, range.clone()) {
+                    let y = bounds.origin.y + height * (row + 1) as f32 - gpui::px(3.);
+                    window.paint_quad(gpui::fill(
+                        Bounds::from_corners(
+                            point(bounds.origin.x + left, y),
+                            point(bounds.origin.x + right, y + gpui::px(1.)),
+                        ),
+                        style.link(),
+                    ));
+                }
+            }
+        }
+
         if self.link_tooltip
             && let Some(view) = GlobalState::global(cx).text_view_state()
         {
@@ -1503,7 +1524,7 @@ impl Element for Inline {
                         return;
                     }
                     if !hitbox.is_hovered(window) {
-                        if link_tooltip && hovered_link.take().is_some() {
+                        if hovered_link.take().is_some() {
                             cx.notify(current_view);
                         }
                         return;

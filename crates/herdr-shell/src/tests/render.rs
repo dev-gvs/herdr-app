@@ -221,6 +221,7 @@ export default class RichText extends View {
   render() {
     return TextView.html("message", "<p>Hello <strong>world</strong></p>")
       .selectable(true)
+      .text_style({ paragraph_gap: 7, link_underline: false, inline_code: { px: 4, radius: 3 } })
       .scrollable(false)
       .on_link_click((_url, _cx) => {});
   }
@@ -238,6 +239,7 @@ export default class RichText extends View {
     assert!(tree.contains("TextView html \"message\""), "{tree}");
     assert!(tree.contains("<strong>world</strong>"), "{tree}");
     assert!(tree.contains(":selectable"), "{tree}");
+    assert!(tree.contains(":text_style"), "{tree}");
     assert!(tree.contains(":on_link_click(fn)"), "{tree}");
 }
 

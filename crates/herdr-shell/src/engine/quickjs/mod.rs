@@ -6787,6 +6787,19 @@ globalThis.__gpui = (() => {
     __apply(this.__id, "toggle_zoom", [dockTarget(group, api), groupNode(group, api)]);
     return this;
   };
+  methods.text_style = function ({paragraph_gap, link, link_underline, inline_code = {}}) {
+    const {bg, color, border, radius, px} = inline_code;
+    for (const size of [paragraph_gap, radius, px]) {
+      if (size != null && (!Number.isFinite(size) || size < 0))
+        throw new TypeError("text_style sizes must be nonnegative finite numbers");
+    }
+    if (link_underline != null && link_underline !== "hover" && typeof link_underline !== "boolean")
+      throw new TypeError("text_style link_underline must be boolean or hover");
+    const gap = paragraph_gap == null ? null : paragraph_gap / __window_rem_size();
+    __apply(this.__id, "text_style", [gap, link ?? null, link_underline ?? null,
+      bg ?? null, color ?? null, border ?? null, radius ?? null, px ?? null]);
+    return this;
+  };
   methods.drag_paths = function (paths, options = {}) {
     if (!Array.isArray(paths) || paths.length === 0 || paths.some(p => typeof p !== "string" || !p || p.includes("\0"))) {
       throw new TypeError("drag_paths(paths, options) expects non-empty paths without NUL characters");
@@ -8730,6 +8743,7 @@ impl ShellRuntime {
             | "selectable"
             | "highlight_range"
             | "scrollable"
+            | "text_style"
             | "raw_html"
             | "selected"
             | "checked"
@@ -8790,6 +8804,7 @@ impl ShellRuntime {
                     "selectable" => "selectable",
                     "highlight_range" => "highlight_range",
                     "scrollable" => "scrollable",
+                    "text_style" => "text_style",
                     "raw_html" => "raw_html",
                     "selected" => "selected",
                     "checked" => "checked",

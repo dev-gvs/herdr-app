@@ -316,6 +316,7 @@ struct Behavior {
     text_scrollable: Option<bool>,
     /// HERDR: `raw_html(false)` keeps a TextView's Markdown HTML as text.
     raw_html: Option<bool>,
+    rich_text_style: Option<Box<[Bridged]>>,
     on_link_click: Option<CallbackId>,
     /// HERDR: `on_selection_change(handler)` on a TextView.
     on_selection_change: Option<CallbackId>,
@@ -1209,6 +1210,41 @@ fn materialize_module_component(
     )
 }
 
+fn rich_text_style(mut style: TextViewStyle, args: Option<&[Bridged]>) -> TextViewStyle {
+    let Some([gap, link, underline, bg, color, border, radius, padding]) = args else {
+        return style;
+    };
+    if let Ok(gap) = gap.as_f32() {
+        style = style.with_paragraph_gap(gpui::rems(gap));
+    }
+    if let Ok(link) = link.as_color() {
+        style = style.with_link(link);
+    }
+    if let Bridged::Bool(enabled) = underline {
+        style = style.with_link_underline(*enabled);
+    } else if matches!(underline, Bridged::Str(mode) if mode == "hover") {
+        style = style.with_link_underline_on_hover();
+    }
+    let mut code = StyleRefinement::default();
+    if let Ok(bg) = bg.as_color() {
+        style = style.with_inline_code(gpui::HighlightStyle::default());
+        code = code.bg(bg);
+    }
+    if let Ok(color) = color.as_color() {
+        code = code.text_color(color);
+    }
+    if let Ok(border) = border.as_color() {
+        code = code.border_1().border_color(border);
+    }
+    if let Ok(radius) = radius.as_f32() {
+        code = code.rounded(gpui::px(radius));
+    }
+    if let Ok(padding) = padding.as_f32() {
+        code = code.px(gpui::px(padding));
+    }
+    style.with_inline_code_style(code)
+}
+
 #[inline(never)]
 fn materialize_text_view(
     runtime: &Rc<ShellRuntime>,
@@ -1227,7 +1263,7 @@ fn materialize_text_view(
         crate::spec::TextViewFormat::Html => TextView::html(spec.id, spec.text),
         crate::spec::TextViewFormat::Markdown => TextView::markdown(spec.id, spec.text),
     }
-    .style(TextViewStyle::from_theme(&Theme::global(cx)));
+    .style(rich_text_style(TextViewStyle::from_theme(&Theme::global(cx)), behavior.rich_text_style.as_deref()));
     if let Some(selectable) = behavior.selectable {
         view = view.selectable(selectable);
     }
@@ -3832,6 +3868,7 @@ fn apply_behavior(behavior: &mut Behavior, name: &str, args: &[Bridged]) {
             _ => tracing::warn!("highlight_range(start, end, color) ignored: bad offsets"),
         },
         "scrollable" => behavior.text_scrollable = Some(flag.unwrap_or(true)),
+        "text_style" => behavior.rich_text_style = Some(args.to_vec().into_boxed_slice()),
         "raw_html" => behavior.raw_html = Some(flag.unwrap_or(true)),
         "selected" => behavior.selected = flag.unwrap_or(true),
         "checked" => behavior.checked = flag.unwrap_or(true),

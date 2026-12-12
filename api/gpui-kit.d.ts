@@ -20773,6 +20773,12 @@ declare module "gpui-base" {
   }
   /** Rich HTML or Markdown text. CSS in HTML is not supported. */
   export interface TextViewElement extends NativeElement {
+    text_style(style: {
+      paragraph_gap?: number;
+      link?: string;
+      link_underline?: boolean | "hover";
+      inline_code?: { bg?: string; color?: string; border?: string; radius?: number; px?: number };
+    }): this;
     /** Overrides TextView's default URL opening and reports the resolved URL. */
     on_link_click(handler: (url: string, cx: Context) => void): this;
     /**

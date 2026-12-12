@@ -4,6 +4,13 @@ use gpui::{HighlightStyle, Hsla, Rems, StyleRefinement, rems};
 
 use crate::ColorTokens;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LinkUnderline {
+    Always,
+    Hover,
+    Never,
+}
+
 /// TextViewStyle used to customize the style for [`super::TextView`].
 ///
 /// The fields are private because this type crosses the `gpui-base` seam:
@@ -19,6 +26,7 @@ pub struct TextViewStyle {
     code_background: Hsla,
     border: Hsla,
     paragraph_gap: Rems,
+    pub(super) link_underline: LinkUnderline,
     heading: Arc<dyn Fn(u8) -> StyleRefinement + Send + Sync + 'static>,
     code_block: StyleRefinement,
     table: StyleRefinement,
@@ -44,6 +52,7 @@ pub struct TextViewStyle {
 impl PartialEq for TextViewStyle {
     fn eq(&self, other: &Self) -> bool {
         self.paragraph_gap == other.paragraph_gap
+            && self.link_underline == other.link_underline
             && self.foreground == other.foreground
             && self.muted_foreground == other.muted_foreground
             && self.link == other.link
@@ -73,6 +82,16 @@ impl Default for TextViewStyle {
 }
 
 impl TextViewStyle {
+    pub fn with_link_underline(mut self, enabled: bool) -> Self {
+        self.link_underline = if enabled { LinkUnderline::Always } else { LinkUnderline::Never };
+        self
+    }
+
+    pub fn with_link_underline_on_hover(mut self) -> Self {
+        self.link_underline = LinkUnderline::Hover;
+        self
+    }
+
     /// Derives rich-text colors from Base semantic theme tokens.
     pub fn from_theme(theme: &crate::Theme) -> Self {
         Self::from_colors(
@@ -95,6 +114,7 @@ impl TextViewStyle {
             code_background: colors.accent,
             border: colors.border,
             paragraph_gap: rems(0.75),
+            link_underline: LinkUnderline::Always,
             heading: Arc::new(|_| StyleRefinement::default()),
             code_block: StyleRefinement::default(),
             table: StyleRefinement::default(),
