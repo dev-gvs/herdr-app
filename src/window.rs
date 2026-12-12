@@ -1709,10 +1709,15 @@ impl AppWindow {
 
     /// What's on screen now, for done-vs-seen.
     fn visible_addresses(&self) -> Vec<String> {
-        let (terms, _) = self.visible();
+        let (terms, mods) = self.visible();
         // A swapped-in terminal is drawn instead of its pane's own.
         let covered: HashSet<&str> = terms.iter().filter_map(|(slot, _)| slot.strip_suffix(SWAP)).collect();
         let mut out: Vec<String> = terms.iter().filter(|(slot, _)| !covered.contains(slot.as_str())).map(|(_, a)| a.clone()).collect();
+        for (slot, instance) in mods {
+            if !covered.contains(slot.as_str()) && instance.name == "chat" {
+                add_visible_chat(&mut out, &instance.props, &self.live);
+            }
+        }
         if self.shows_agent() {
             out.extend(self.shown_agent());
         }
@@ -4769,6 +4774,7 @@ impl AppWindow {
                 "space": self.model.active,
                 "tab": self.model.active_tab().map(|c| c.id.clone()),
                 "focused_pane": self.focused_pane,
+                "visible": self.visible_addresses(),
                 "layout": self.layout_name,
                 "agent": self.shown_agent(),
                 "floats": self.float_status(),
@@ -6298,6 +6304,23 @@ fn legacy_terminal_core(address: &str, hello: &Value, documents: &BTreeMap<Strin
     }
 }
 
+fn add_visible_chat(out: &mut Vec<String>, props: &Value, live: &HashMap<String, Value>) {
+    let Some(id) = props.get("chat").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return };
+    let explicit = props.get("peek").or_else(|| props.get("subagent")).and_then(Value::as_str);
+    for (address, record) in live {
+        let Some(labels) = record.get("labels") else { continue };
+        if labels.get("herdr-chat.chat").and_then(Value::as_str) != Some(id) { continue }
+        // A chat's hidden host reports completion even while its mod is on screen.
+        let shown = match explicit {
+            Some(target) => target == address,
+            None => labels.get("herdr-chat.role").and_then(Value::as_str) == Some("host"),
+        };
+        if shown && !out.contains(address) {
+            out.push(address.clone());
+        }
+    }
+}
+
 fn kill_targets(mut doomed: Vec<String>, model: &Model, live: &HashMap<String, Value>, walk: impl Fn(&str) -> bool) -> Vec<String> {
     let mut i = 0;
     while i < doomed.len() {
@@ -6626,6 +6649,23 @@ fn reconcile_core_update_error(dismissed: &mut Option<String>, core: &crate::upd
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn visible_chat_counts_only_its_host_or_explicit_peek() {
+        use serde_json::json;
+        let live = std::collections::HashMap::from([
+            ("t1".into(), json!({"labels": {"herdr-chat.chat":"a","herdr-chat.role":"host"}})),
+            ("t2".into(), json!({"labels": {"herdr-chat.chat":"b","herdr-chat.role":"host"}})),
+            ("t3".into(), json!({"labels": {"herdr-chat.chat":"a","herdr-chat.role":"child"}})),
+        ]);
+        let mut visible = vec![];
+        for props in [json!({}), json!({"chat":"a"}), json!({"chat":"a"}), json!({"chat":"a","peek":"t2"})] {
+            super::add_visible_chat(&mut visible, &props, &live);
+        }
+        assert_eq!(visible, ["t1"]);
+        super::add_visible_chat(&mut visible, &json!({"chat":"a","peek":"t3"}), &live);
+        assert_eq!(visible, ["t1", "t3"]);
+    }
+
     #[test]
     fn wsl_reconnect_wait_shows_status_after_three_failures_and_caps_backoff() {
         use std::time::Duration;
