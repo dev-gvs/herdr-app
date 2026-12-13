@@ -2182,6 +2182,47 @@ mod tests {
     /// HERDR (B19): a drag that starts in a table cell extends across
     /// neighboring cells and rows (matching 1ccf011).
     #[gpui::test]
+    fn table_drag_inside_wrapped_cell_excludes_neighbors(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (root, cx) = cx.add_window_view(|_, cx| TableSelectionTestRoot {
+            text_view: cx.new(|cx| TextViewState::markdown(
+                "| Left | Middle | Right |\n| --- | --- | --- |\n| alpha | first words of a long sentence that needs to wrap across multiple lines inside this one table cell before the last words | omega |",
+                cx,
+            )),
+        });
+        let cx: &mut VisualTestContext = cx;
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let bounds = root.read_with(cx, |root, cx| {
+            root.text_view.read(cx).selection_adapter.text_bounds()
+        });
+        let middle = bounds[4];
+        let last = bounds[bounds.len() - 2];
+        assert!(
+            last.bottom() - middle.top() > bounds[3].size.height,
+            "{bounds:?}"
+        );
+        let start = point(middle.left() + px(0.1), middle.top() + px(3.));
+        let end = point(last.right() - px(0.1), last.bottom() - px(3.));
+        for (from, to) in [(start, end), (end, start)] {
+            cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let copied = cx.update(|window, cx| crate::TextSelection::selected_text(window, cx));
+            assert!(
+                copied.contains("first") && copied.contains("last"),
+                "{copied:?}"
+            );
+            assert!(
+                !copied.contains("alpha") && !copied.contains("omega"),
+                "{copied:?}"
+            );
+        }
+    }
+
+    #[gpui::test]
     fn table_drag_from_a_cell_extends_across_cells(cx: &mut TestAppContext) {
         cx.update(crate::init);
         let (root, cx) = cx.add_window_view(|_, cx| TableSelectionTestRoot {

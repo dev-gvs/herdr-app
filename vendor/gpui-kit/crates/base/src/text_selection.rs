@@ -899,15 +899,41 @@ impl TextSelectionHandle {
         self.0.read(cx).snapshot()
     }
 
-    /// HERDR (B19): keep drags starting in a Markdown/HTML table cell unconfined
-    /// so both highlighting and Copy extend across cells and following blocks
-    /// (matching 1ccf011).
-    pub(crate) fn record_table_cell(&self, _bounds: Bounds<Pixels>, _cx: &App) {}
+    pub(crate) fn record_table_cell(&self, bounds: Bounds<Pixels>, cx: &App) {
+        let Some(snapshot) = self.snapshot(cx) else {
+            return;
+        };
+        let Some(points) = snapshot.window_points() else {
+            return;
+        };
+        if snapshot.anchor().entity_id() == Some(self.entity_id())
+            && bounds.contains(&points.anchor())
+        {
+            if let Some(state) = self.window_selection(cx) {
+                state
+                    .read(cx)
+                    .table_cell_anchor
+                    .set(Some((snapshot.anchor(), bounds)));
+            }
+        }
+    }
 
-    /// HERDR (B19): always returns `None` so table drags are not confined to one
-    /// cell or narrowed to a single block during scrollable Copy (matching 1ccf011).
-    pub(crate) fn table_cell_selection(&self, _cx: &App) -> Option<Bounds<Pixels>> {
-        None
+    pub(crate) fn table_cell_selection(&self, cx: &App) -> Option<Bounds<Pixels>> {
+        let state = self.window_selection(cx)?;
+        let state = state.read(cx);
+        if state.touch_select_all {
+            return None;
+        }
+        let (anchor, bounds) = state.table_cell_anchor.get()?;
+        let snapshot = self.snapshot(cx)?;
+        let points = snapshot.window_points()?;
+        // Wrapped lines overlap adjacent columns vertically. Only a drag leaving
+        // the cell should extend into those columns or the following blocks.
+        (snapshot.anchor() == anchor
+            && snapshot.cursor().entity_id() == Some(self.entity_id())
+            && bounds.contains(&points.anchor())
+            && bounds.contains(&points.cursor()))
+        .then_some(bounds)
     }
 
     /// Retires an anchor projection when its participant replaces its content.
