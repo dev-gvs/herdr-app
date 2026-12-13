@@ -790,6 +790,7 @@ fn materialize_node(
     let Some(component) = node.component().cloned() else {
         return div().into_any_element();
     };
+    let _stable = StableIds::enter(arena);
 
     let (mut refinement, mut behavior, states, motions, slot_specs) = resolve_ops(arena, node);
     let motion_identity = motion_element_id(id, behavior.key.clone(), &component);
@@ -2949,11 +2950,37 @@ fn warn_ignored_key(behavior: &Behavior, component: &str) {
     }
 }
 
-/// The script's name for an element, or its address in the description.
+thread_local! {
+    static STABLE_IDS: std::cell::RefCell<Vec<Rc<[u64]>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The fallback identities of the arena whose node is being materialized.
+struct StableIds;
+
+impl StableIds {
+    fn enter(arena: &SpecArena) -> Self {
+        STABLE_IDS.with(|ids| ids.borrow_mut().push(arena.stable_ids()));
+        Self
+    }
+}
+
+impl Drop for StableIds {
+    fn drop(&mut self) {
+        STABLE_IDS.with(|ids| ids.borrow_mut().pop());
+    }
+}
+
+/// The script's name for an element, or its place in the description's tree.
 fn element_id(id: SpecId, key: Option<SharedString>) -> gpui::ElementId {
     match key {
         Some(key) => gpui::ElementId::Name(key),
-        None => gpui::ElementId::NamedInteger("gpui-shell".into(), id as u64),
+        None => {
+            let stable = STABLE_IDS.with(|ids| ids.borrow().last().and_then(|ids| ids.get(id as usize).copied()));
+            match stable {
+                Some(stable) => gpui::ElementId::NamedInteger("gpui-shell".into(), stable),
+                None => gpui::ElementId::NamedInteger("gpui-shell".into(), id as u64),
+            }
+        }
     }
 }
 

@@ -1039,6 +1039,12 @@ pub struct SpecArena {
     /// Retained view handles already described in this snapshot. GPUI cannot
     /// mount one entity at two positions in the same tree.
     mounted_views: HashSet<crate::entities::EntityHandle>,
+    /// The node a published snapshot renders from. Its tree position is the
+    /// anchor every unkeyed element's fallback identity is measured from.
+    root: Option<SpecId>,
+    /// Fallback element identities, by node, built on first use after the
+    /// arena stops changing.
+    stable_ids: std::cell::OnceCell<Rc<[u64]>>,
     /// The shape of everything recorded so far. See [`StructureFingerprint`].
     structure: u64,
 }
@@ -1055,6 +1061,8 @@ impl SpecArena {
         self.parented.clear();
         self.claimed.clear();
         self.mounted_views.clear();
+        self.root = None;
+        self.stable_ids = std::cell::OnceCell::new();
         self.virtual_items = 0;
         self.structure = 0;
     }
@@ -1088,6 +1096,7 @@ impl SpecArena {
     }
 
     pub fn push(&mut self, component: Component) -> SpecId {
+        self.stable_ids.take();
         self.structure = mix(self.structure, component.shape());
         self.nodes.push(SpecNode {
             component: Some(component),
@@ -1129,6 +1138,7 @@ impl SpecArena {
     }
 
     pub fn push_op(&mut self, id: SpecId, op: SpecOp) -> Result<(), SpecError> {
+        self.stable_ids.take();
         self.check_live(id)?;
         // After the check, not before: a rejected call records nothing, so it
         // must not move the shape either.
@@ -1141,6 +1151,7 @@ impl SpecArena {
     /// Marks a node as consumed by an op rather than by a parent, so it cannot
     /// also be added to the tree.
     pub fn claim(&mut self, id: SpecId) -> Result<(), SpecError> {
+        self.stable_ids.take();
         self.ensure_claimable(id)?;
         self.structure = mix(self.structure, mix(8, u64::from(id)));
         self.claimed[id as usize] = true;
@@ -1157,6 +1168,7 @@ impl SpecArena {
     }
 
     pub fn attach(&mut self, parent: SpecId, child: SpecId) -> Result<(), SpecError> {
+        self.stable_ids.take();
         self.check_live(parent)?;
         self.check_live(child)?;
         if self.claimed[child as usize] {
@@ -1177,6 +1189,70 @@ impl SpecArena {
         Ok(())
     }
 
+    pub(crate) fn set_root(&mut self, root: SpecId) {
+        self.root = Some(root);
+        self.stable_ids.take();
+    }
+
+    /// HERDR: identities for elements the script gave no `id(...)`.
+    ///
+    /// A node's arena index counts every element created before it, so a hover
+    /// adding one button to an earlier row renumbered everything after it, and
+    /// GPUI dropped those elements' state: a selection, a popup's measured
+    /// position. Each node is instead named by its path of child positions from
+    /// the nearest ancestor with an `id(...)`, or from the root. Nodes outside
+    /// the root's tree (virtual list rows) keep their index, so unkeyed rows
+    /// built side by side can't share an identity.
+    pub(crate) fn stable_ids(&self) -> Rc<[u64]> {
+        self.stable_ids
+            .get_or_init(|| {
+                let len = self.nodes.len();
+                let mut parent: Vec<Option<(SpecId, u64)>> = vec![None; len];
+                for (p, node) in self.nodes.iter().enumerate() {
+                    for (i, child) in node.children.iter().enumerate() {
+                        parent[*child as usize] = Some((p as SpecId, i as u64));
+                    }
+                    for (j, op) in node.ops.iter().enumerate() {
+                        if let SpecOp::StateStyle(_, id) | SpecOp::Slot(_, id) = op {
+                            parent[*id as usize] = Some((p as SpecId, (1 << 32) | j as u64));
+                        }
+                    }
+                }
+                let key_hash = |id: SpecId| {
+                    self.nodes[id as usize].ops.iter().rev().find_map(|op| match op {
+                        SpecOp::Method("id", args) => args.first().and_then(|v| v.as_str().ok()).map(|key| {
+                            let mut hasher = std::hash::DefaultHasher::new();
+                            std::hash::Hash::hash(key, &mut hasher);
+                            std::hash::Hasher::finish(&hasher)
+                        }),
+                        _ => None,
+                    })
+                };
+                let mut ids: Vec<Option<u64>> = vec![None; len];
+                let mut pending = Vec::new();
+                for start in 0..len {
+                    let mut at = start as SpecId;
+                    while ids[at as usize].is_none() {
+                        pending.push(at);
+                        match parent[at as usize] {
+                            Some((p, _)) if ids[p as usize].is_none() && key_hash(p).is_none() => at = p,
+                            _ => break,
+                        }
+                    }
+                    while let Some(node) = pending.pop() {
+                        let id = match parent[node as usize] {
+                            Some((p, slot)) => mix(key_hash(p).map_or_else(|| ids[p as usize].unwrap_or(0), |k| mix(k, 1)), slot),
+                            None if self.root == Some(node) => 0x5EED,
+                            None => mix(0xDE7A, u64::from(node)),
+                        };
+                        ids[node as usize] = Some(id);
+                    }
+                }
+                ids.into_iter().map(|id| id.unwrap_or(0)).collect()
+            })
+            .clone()
+    }
+
     /// Copies a template's nodes into this arena and answers where its root
     /// landed.
     ///
@@ -1191,6 +1267,7 @@ impl SpecArena {
     /// same single-use rule as a described one: its interior is already spoken
     /// for, and only its root is free to be attached.
     pub(crate) fn graft(&mut self, template: &Template) -> SpecId {
+        self.stable_ids.take();
         let base = self.nodes.len() as SpecId;
         let source = &template.arena;
 
@@ -1527,6 +1604,58 @@ impl std::error::Error for SpecError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One chat-shaped render: `extra` hover buttons in a row, built before an
+    /// unkeyed wrapper and its child. Children are built before their parents,
+    /// as scripts build them. Answers (wrapper, inner, root).
+    fn chat_render(extra: usize) -> (SpecArena, SpecId, SpecId, SpecId) {
+        let mut arena = SpecArena::new();
+        let buttons: Vec<_> = (0..extra).map(|_| arena.push(Component::Div)).collect();
+        let row = arena.push(Component::Div);
+        for button in buttons {
+            arena.attach(row, button).unwrap();
+        }
+        let rows = arena.push(Component::Div);
+        arena.attach(rows, row).unwrap();
+        let inner = arena.push(Component::Div);
+        let wrapper = arena.push(Component::Div);
+        arena.attach(wrapper, inner).unwrap();
+        let root = arena.push(Component::Div);
+        arena
+            .push_op(root, SpecOp::Method("id", smallvec::smallvec![Bridged::Str("chat".into())]))
+            .unwrap();
+        arena.attach(root, rows).unwrap();
+        arena.attach(root, wrapper).unwrap();
+        arena.set_root(root);
+        (arena, wrapper, inner, root)
+    }
+
+    #[test]
+    fn unkeyed_ids_survive_elements_added_before_them() {
+        let (one, wrapper_a, inner_a, _) = chat_render(1);
+        let (three, wrapper_b, inner_b, _) = chat_render(3);
+        assert_ne!(wrapper_a, wrapper_b, "the arena index moved");
+        assert_eq!(one.stable_ids()[wrapper_a as usize], three.stable_ids()[wrapper_b as usize]);
+        assert_eq!(one.stable_ids()[inner_a as usize], three.stable_ids()[inner_b as usize]);
+        assert_ne!(one.stable_ids()[wrapper_a as usize], one.stable_ids()[inner_a as usize]);
+    }
+
+    #[test]
+    fn unkeyed_ids_differ_under_differently_keyed_parents_and_outside_the_root() {
+        let mut arena = SpecArena::new();
+        let a = arena.push(Component::Div);
+        let b = arena.push(Component::Div);
+        let left = arena.push(Component::Div);
+        let right = arena.push(Component::Div);
+        for (parent, key, child) in [(left, "left", a), (right, "right", b)] {
+            arena.push_op(parent, SpecOp::Method("id", smallvec::smallvec![Bridged::Str(key.into())])).unwrap();
+            arena.attach(parent, child).unwrap();
+        }
+        let detached = [arena.push(Component::Div), arena.push(Component::Div)];
+        let ids = arena.stable_ids();
+        assert_ne!(ids[a as usize], ids[b as usize]);
+        assert_ne!(ids[detached[0] as usize], ids[detached[1] as usize]);
+    }
 
     #[test]
     fn attaching_an_element_twice_is_an_error() {

@@ -82,10 +82,11 @@ impl RenderSnapshot {
         runtime: &Rc<ShellRuntime>,
         generation: u64,
         root: SpecId,
-        arena: SpecArena,
+        mut arena: SpecArena,
         application: Option<Rc<crate::runtime::ApplicationGeneration>>,
         view: Option<gpui::WeakEntity<crate::ScriptView>>,
     ) -> Self {
+        arena.set_root(root);
         Self {
             inner: Rc::new(SnapshotInner {
                 generation,
