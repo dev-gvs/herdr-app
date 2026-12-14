@@ -105,6 +105,8 @@ struct PaintedText {
     /// The caret boxes at the first and last selected character painted this
     /// frame, where the touch handles go.
     selection_edges: Option<(Bounds<Pixels>, Bounds<Pixels>)>,
+    /// Painted selection quads this frame, in document order.
+    selection_rects: Vec<Bounds<Pixels>>,
 }
 
 pub(super) enum CopyProjection {
@@ -278,6 +280,42 @@ impl TextViewSelectionAdapter {
         frame.text_runs.clear();
         frame.copy_projections.clear();
         frame.selection_edges = None;
+        frame.selection_rects.clear();
+    }
+
+    /// Records one painted selection rect for this frame.
+    pub(super) fn register_selection_rect(&self, rect: Bounds<Pixels>) {
+        if rect.size.width > Pixels::ZERO && rect.size.height > Pixels::ZERO {
+            self.frame.borrow_mut().selection_rects.push(rect);
+        }
+    }
+
+    /// Bounding rect covering all painted selection quads this frame, plus the
+    /// first and last line rects.
+    pub(super) fn selection_bounds(
+        &self,
+    ) -> Option<(Bounds<Pixels>, Bounds<Pixels>, Bounds<Pixels>)> {
+        let frame = self.frame.borrow();
+        let mut iter = frame.selection_rects.iter().copied();
+        let first = iter.next()?;
+        let mut union = first;
+        let mut first_line = first;
+        let mut last_line = first;
+        let line_tol = gpui::px(1.0);
+        for rect in iter {
+            union = union.union(&rect);
+            if (rect.origin.y - first_line.origin.y).abs() <= line_tol {
+                first_line = first_line.union(&rect);
+            } else if rect.origin.y < first_line.origin.y {
+                first_line = rect;
+            }
+            if (rect.bottom() - last_line.bottom()).abs() <= line_tol {
+                last_line = last_line.union(&rect);
+            } else if rect.bottom() > last_line.bottom() {
+                last_line = rect;
+            }
+        }
+        Some((union, first_line, last_line))
     }
 
     /// Records one inline's painted selection ends. Inlines paint in document

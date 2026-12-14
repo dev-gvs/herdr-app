@@ -20795,6 +20795,12 @@ declare module "gpui-base" {
     range?: InputRange;
     /** Where the selection ended, in logical window pixels. Absent for select-all. */
     position?: import("gpui-kit").Point;
+    /** Bounding rect covering the painted selection, in logical window pixels. */
+    bounds?: import("gpui-shell").ElementBounds;
+    /** Bounding rect of the first painted line of the selection, in logical window pixels. */
+    first_line?: import("gpui-shell").ElementBounds;
+    /** Bounding rect of the last painted line of the selection, in logical window pixels. */
+    last_line?: import("gpui-shell").ElementBounds;
   }
   /** Rich HTML or Markdown text. CSS in HTML is not supported. */
   export interface TextViewElement extends NativeElement {

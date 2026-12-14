@@ -375,7 +375,9 @@ impl Element for CustomBlockElement {
         }
         self.content.paint(window, cx);
         if selection == Some(BlockSelection::Full) {
-            let color = view.as_ref().unwrap().read(cx).text_view_style.selection();
+            let tv = view.as_ref().unwrap().read(cx);
+            let color = tv.text_view_style.selection();
+            tv.selection_adapter.register_selection_rect(bounds);
             window.paint_quad(gpui::fill(bounds, color));
         }
     }

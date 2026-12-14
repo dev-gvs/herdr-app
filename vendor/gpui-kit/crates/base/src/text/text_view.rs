@@ -161,6 +161,12 @@ pub struct TextViewSelection {
     /// Where the selection ended, in window coordinates: where the pointer
     /// was released, or the point of a double or triple click.
     pub position: Option<gpui::Point<Pixels>>,
+    /// Bounding rect covering the painted selection in logical window pixels.
+    pub bounds: Option<Bounds<Pixels>>,
+    /// Bounding rect of the first painted line of the selection in logical window pixels.
+    pub first_line: Option<Bounds<Pixels>>,
+    /// Bounding rect of the last painted line of the selection in logical window pixels.
+    pub last_line: Option<Bounds<Pixels>>,
 }
 
 pub(crate) type SelectionChangeHandlerFn =
@@ -5658,6 +5664,10 @@ mod herdr_selection_and_highlights {
         assert_eq!(sel.text, "hello world");
         assert_eq!(sel.source_range, Some(0.."hello **world**".len()));
         assert_eq!(sel.position, None);
+        let bounds = sel.bounds.expect("expected selection bounds");
+        assert!(bounds.size.width > px(0.) && bounds.size.height > px(0.));
+        assert_eq!(sel.first_line, Some(bounds));
+        assert_eq!(sel.last_line, Some(bounds));
 
         vcx.update(|window, cx| {
             crate::TextSelection::clear(window, cx);

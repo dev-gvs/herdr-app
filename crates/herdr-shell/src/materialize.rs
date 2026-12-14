@@ -4472,5 +4472,22 @@ fn selection_value(source: &str, selection: &TextViewSelection) -> crate::HostVa
             ]),
         ));
     }
+    let rect = |b: Bounds<Pixels>| {
+        Object(vec![
+            ("x".into(), Number(f32::from(b.origin.x) as f64)),
+            ("y".into(), Number(f32::from(b.origin.y) as f64)),
+            ("width".into(), Number(f32::from(b.size.width) as f64)),
+            ("height".into(), Number(f32::from(b.size.height) as f64)),
+        ])
+    };
+    if let Some(bounds) = selection.bounds {
+        fields.push(("bounds".into(), rect(bounds)));
+    }
+    if let Some(first_line) = selection.first_line {
+        fields.push(("first_line".into(), rect(first_line)));
+    }
+    if let Some(last_line) = selection.last_line {
+        fields.push(("last_line".into(), rect(last_line)));
+    }
     Object(fields)
 }

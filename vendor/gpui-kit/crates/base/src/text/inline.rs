@@ -1370,16 +1370,25 @@ impl Element for Inline {
                 .text_view_state()
                 .map(|state| state.read(cx).text_view_style.selection())
                 .unwrap_or_else(|| crate::Theme::global(cx).tokens.colors.selection);
+            let text_view_state = GlobalState::global(cx).text_view_state();
             selection_paint::visit(
                 &text_layout,
                 window.text_style().text_align,
                 selection.start.min(selection.end)..selection.start.max(selection.end),
                 window.content_mask().bounds,
                 &mut state.selection_rows,
-                |rect| window.paint_quad(gpui::fill(rect, color)),
+                |rect| {
+                    window.paint_quad(gpui::fill(rect, color));
+                    if let Some(text_view_state) = &text_view_state {
+                        text_view_state
+                            .read(cx)
+                            .selection_adapter
+                            .register_selection_rect(rect);
+                    }
+                },
             );
             if let Some((start, end)) = Self::selection_edges(&selection, &text_layout)
-                && let Some(text_view_state) = GlobalState::global(cx).text_view_state()
+                && let Some(text_view_state) = &text_view_state
             {
                 text_view_state
                     .read(cx)

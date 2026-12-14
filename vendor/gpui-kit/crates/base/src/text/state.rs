@@ -1175,6 +1175,10 @@ impl TextViewState {
         let selection = if self.selectable && !self.is_selecting {
             let copied = self.selection_adapter.selected_text(self, cx);
             let text = copied.trim();
+            let (bounds, first_line, last_line) = match self.selection_adapter.selection_bounds() {
+                Some((b, f, l)) => (Some(b), Some(f), Some(l)),
+                None => (None, None, None),
+            };
             (!text.is_empty()).then(|| super::text_view::TextViewSelection {
                 text: text.to_owned(),
                 // A large replacement can still be parsing while the old
@@ -1191,6 +1195,9 @@ impl TextViewState {
                         .map(|(_, cursor)| cursor)
                         .or_else(|| self.multi_click_selection().map(|click| click.pos))
                 },
+                bounds,
+                first_line,
+                last_line,
             })
         } else {
             None
