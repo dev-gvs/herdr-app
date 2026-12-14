@@ -1533,8 +1533,9 @@ const ELEMENT_METHODS: &str = r#"    /**
      */
     key_context<Self extends Element>(this: Self, context: string): Self;
     /**
-     * An `AccordionHeader`'s announced heading level — "heading level 3" — as
-     * `aria-level` means it. Defaults to 3. It announces; it sizes nothing.
+     * Announced heading level — "heading level 3" — as `aria-level` means it.
+     * Works on plain elements (typically with `role("heading")`) and on
+     * `AccordionHeader`, where it defaults to 3. It announces; it sizes nothing.
      */
     aria_level<Self extends Element>(this: Self, level: number): Self;
     /**
@@ -1709,12 +1710,36 @@ const ELEMENT_METHODS: &str = r#"    /**
      */
     role<Self extends Element>(this: Self, name: Role): Self;
     /**
+     * Accessible label announced for this element by assistive technology.
+     *
+     * Plain elements only.
+     */
+    aria_label<Self extends Element>(this: Self, label: string): Self;
+    /**
+     * Supplementary accessible description announced after name, role, and value.
+     *
+     * Plain elements only.
+     */
+    aria_description<Self extends Element>(this: Self, description: string): Self;
+    /**
      * The selected state of an option in a list the script built itself.
      *
      * Plain elements only. `Tab` and `Radio` announce their own selection from
      * `selected(...)` and `checked(...)`.
      */
     aria_selected<Self extends Element>(this: Self, value: boolean): Self;
+    /**
+     * Whether a collapsible region or disclosure controlled by this element is expanded.
+     *
+     * Plain elements only.
+     */
+    aria_expanded<Self extends Element>(this: Self, value: boolean): Self;
+    /**
+     * Live-region politeness (`"off"`, `"polite"`, or `"assertive"`) for dynamic announcements.
+     *
+     * Plain elements only. Non-`"off"` regions are marked atomic so updates read cleanly.
+     */
+    aria_live<Self extends Element>(this: Self, mode: "off" | "polite" | "assertive"): Self;
     /**
      * Announces this element as the focused one while an ancestor actually
      * holds the keyboard — the highlighted option of a combobox whose input
@@ -4254,7 +4279,11 @@ mod tests {
         "accessibility_label",
         "tooltip",
         "role",
+        "aria_label",
+        "aria_description",
         "aria_selected",
+        "aria_expanded",
+        "aria_live",
         "aria_active_descendant",
         "track_focus",
         "track_scroll",
@@ -4879,7 +4908,11 @@ mod tests {
         let declarations = base_declarations();
         for expected in [
             "    role<Self extends Element>(this: Self, name: Role): Self;",
+            "    aria_label<Self extends Element>(this: Self, label: string): Self;",
+            "    aria_description<Self extends Element>(this: Self, description: string): Self;",
             "    aria_selected<Self extends Element>(this: Self, value: boolean): Self;",
+            "    aria_expanded<Self extends Element>(this: Self, value: boolean): Self;",
+            "    aria_live<Self extends Element>(this: Self, mode: \"off\" | \"polite\" | \"assertive\"): Self;",
             "    aria_active_descendant<Self extends Element>(this: Self): Self;",
             "    track_focus<Self extends Element>(this: Self, handle: FocusHandle): Self;",
             "    tab_index<Self extends Element>(this: Self, index: number): Self;",

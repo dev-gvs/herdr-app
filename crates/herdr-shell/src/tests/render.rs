@@ -9305,6 +9305,92 @@ export default class Wrong extends View {
     );
 }
 
+/// Live-region and heading aria attributes survive into the spec tree and
+/// materialize cleanly on plain elements, while invalid arguments fail at the
+/// call site.
+#[gpui::test]
+fn aria_live_label_description_expanded_and_level_round_trip(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::init(cx));
+
+    let runtime = ShellRuntime::new_isolated().expect("runtime");
+    cx.update(|cx| runtime.set_global(cx));
+    let source = r#"
+import { View, div } from "gpui-kit";
+import { v_flex } from "gpui-base";
+
+export default class AnnouncerView extends View {
+  render(cx) {
+    return v_flex()
+      .role("log")
+      .aria_label("Conversation")
+      .child(
+        div()
+          .role("heading")
+          .aria_level(3)
+          .aria_label("Claude")
+          .aria_description("Assistant response")
+          .aria_expanded(true),
+      )
+      .child(
+        div()
+          .id("live-detail")
+          .role("region")
+          .aria_live("polite")
+          .aria_label("Claude said: Done"),
+      );
+  }
+}
+"#;
+    let view_type = runtime.load_source("announcer-view", source).expect("load");
+    let window = cx.add_window(|_, _| Empty);
+    let mut context = VisualTestContext::from_window(*window.deref(), cx);
+    let object = context
+        .update(|window, cx| runtime.instantiate(&view_type, window, cx))
+        .expect("instantiate");
+
+    let tree = context
+        .update(|window, cx| runtime.render_to_spec(&object, None, window, cx))
+        .expect("render");
+
+    assert!(tree.contains(":aria_label[Str(\"Conversation\")]"), "{tree}");
+    assert!(tree.contains(":aria_level[Number(3.0)]"), "{tree}");
+    assert!(
+        tree.contains(":aria_description[Str(\"Assistant response\")]"),
+        "{tree}"
+    );
+    assert!(tree.contains(":aria_expanded[Bool(true)]"), "{tree}");
+    assert!(tree.contains(":aria_live[Str(\"polite\")]"), "{tree}");
+    assert!(
+        tree.contains(":aria_label[Str(\"Claude said: Done\")]"),
+        "{tree}"
+    );
+
+    let view = context.update(|_, cx| cx.new(|_| ScriptView::new(runtime.clone(), object)));
+    draw(&mut context, &view);
+
+    for (name, call, expected) in [
+        ("bad-live", r#"div().aria_live("loud")"#, "unknown aria_live mode"),
+        ("non-string-live", "div().aria_live(1)", "aria_live(mode) expects"),
+        ("non-string-label", "div().aria_label(42)", "aria_label(text) expects a string"),
+        ("non-string-desc", "div().aria_description(false)", "aria_description(text) expects a string"),
+    ] {
+        let bad = format!(
+            "import {{ View, div }} from \"gpui-kit\";\nexport default class Bad extends View {{ render() {{ return {call}; }} }}"
+        );
+        let vt = runtime.load_source(name, &bad).expect("load");
+        let obj = context
+            .update(|window, cx| runtime.instantiate(&vt, window, cx))
+            .expect("instantiate");
+        let err = context
+            .update(|window, cx| runtime.render_to_spec(&obj, None, window, cx))
+            .expect_err("invalid aria argument must throw");
+        assert!(
+            err.to_string().contains(expected),
+            "{name}: expected `{expected}`, got: {err}"
+        );
+    }
+}
+
 /// The source the popover tests render, with the open state substituted in.
 ///
 /// The trigger sits 100 pixels down so the surface, anchored to its top-left

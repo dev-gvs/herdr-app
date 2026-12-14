@@ -728,7 +728,11 @@ export default class KitchenSink extends View {
           .key_context("KitchenSink")
           .track_focus(this.keyFocus)
           .role("region")
+          .aria_label("Keys region")
+          .aria_description("Keyboard test area")
+          .aria_expanded(true)
           .aria_level(2)
+          .aria_live("polite")
           .on_click((_ev, cx) => {
             this.keyFocus.focus();
             void this.keyFocus.is_focused();

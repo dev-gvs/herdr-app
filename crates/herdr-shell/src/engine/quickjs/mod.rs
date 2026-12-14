@@ -7704,7 +7704,11 @@ impl ShellRuntime {
                 "accessibility_label",
                 "tooltip",
                 "role",
+                "aria_label",
+                "aria_description",
                 "aria_selected",
+                "aria_expanded",
+                "aria_live",
                 "aria_active_descendant",
                 "tab_index",
                 "tab_stop",
@@ -8750,7 +8754,11 @@ impl ShellRuntime {
             | "accessibility_label"
             | "tooltip"
             | "role"
+            | "aria_label"
+            | "aria_description"
             | "aria_selected"
+            | "aria_expanded"
+            | "aria_live"
             | "aria_active_descendant"
             | "track_focus"
             | "track_scroll"
@@ -8810,7 +8818,11 @@ impl ShellRuntime {
                     "checked" => "checked",
                     "tooltip" => "tooltip",
                     "role" => "role",
+                    "aria_label" => "aria_label",
+                    "aria_description" => "aria_description",
                     "aria_selected" => "aria_selected",
+                    "aria_expanded" => "aria_expanded",
+                    "aria_live" => "aria_live",
                     "aria_active_descendant" => "aria_active_descendant",
                     "track_focus" => "track_focus",
                     "track_scroll" => "track_scroll",
@@ -8966,6 +8978,30 @@ impl ShellRuntime {
                             &format!(
                                 "unknown accessibility role `{named}`; the names mirror \
                                  gpui::Role in snake_case — see the Role type in gpui-kit.d.ts"
+                            ),
+                        ));
+                    }
+                }
+                if (name == "aria_label" || name == "aria_description")
+                    && bridged.first().and_then(|value| value.as_str().ok()).is_none()
+                {
+                    return Err(Exception::throw_type(
+                        ctx,
+                        &format!("{name}(text) expects a string"),
+                    ));
+                }
+                if name == "aria_live" {
+                    let Some(mode) = bridged.first().and_then(|value| value.as_str().ok()) else {
+                        return Err(Exception::throw_type(
+                            ctx,
+                            "aria_live(mode) expects \"off\", \"polite\", or \"assertive\"",
+                        ));
+                    };
+                    if crate::a11y::live_from_name(mode).is_none() {
+                        return Err(Exception::throw_type(
+                            ctx,
+                            &format!(
+                                "unknown aria_live mode `{mode}`; expected \"off\", \"polite\", or \"assertive\""
                             ),
                         ));
                     }

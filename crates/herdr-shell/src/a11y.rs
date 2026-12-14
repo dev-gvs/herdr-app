@@ -76,6 +76,16 @@ roles!(
     DocPrologue, DocPullquote, DocQna, DocSubtitle, DocTip, DocToc, ListGrid, Terminal,
 );
 
+/// The live-region politeness a script named, or `None` if unknown.
+pub fn live_from_name(name: &str) -> Option<gpui::accesskit::Live> {
+    match name {
+        "off" => Some(gpui::accesskit::Live::Off),
+        "polite" => Some(gpui::accesskit::Live::Polite),
+        "assertive" => Some(gpui::accesskit::Live::Assertive),
+        _ => None,
+    }
+}
+
 /// `ListBoxOption` → `list_box_option`.
 fn snake_case(variant: &str) -> String {
     let mut out = String::with_capacity(variant.len() + 4);
@@ -152,5 +162,14 @@ mod tests {
         assert_eq!(role_from_name("listbox"), None);
         assert_eq!(role_from_name(""), None);
         assert_eq!(role_from_name("Button"), None);
+    }
+
+    #[test]
+    fn live_names_parse_strictly() {
+        assert_eq!(live_from_name("off"), Some(gpui::accesskit::Live::Off));
+        assert_eq!(live_from_name("polite"), Some(gpui::accesskit::Live::Polite));
+        assert_eq!(live_from_name("assertive"), Some(gpui::accesskit::Live::Assertive));
+        assert_eq!(live_from_name("Polite"), None);
+        assert_eq!(live_from_name(""), None);
     }
 }

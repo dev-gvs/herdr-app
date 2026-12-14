@@ -575,7 +575,11 @@ struct Behavior {
     tab_stop: Option<bool>,
     /// What this element announces itself as.
     role: Option<gpui::Role>,
+    aria_label: Option<SharedString>,
+    aria_description: Option<SharedString>,
     aria_selected: Option<bool>,
+    aria_expanded: Option<bool>,
+    aria_live: Option<gpui::accesskit::Live>,
     /// Announces this element as the focused node while an ancestor holds real
     /// focus — the highlighted option of a combobox whose input keeps the
     /// keyboard.
@@ -606,7 +610,12 @@ impl Behavior {
             || self.tab_index.is_some()
             || self.tab_stop.is_some()
             || self.role.is_some()
+            || self.aria_label.is_some()
+            || self.aria_description.is_some()
             || self.aria_selected.is_some()
+            || self.aria_expanded.is_some()
+            || self.aria_level.is_some()
+            || self.aria_live.is_some()
             || self.aria_active_descendant
             || self.on_mouse_move.is_some()
             || self.on_hover.is_some()
@@ -2566,8 +2575,23 @@ fn with_aria<E: StatefulInteractiveElement>(element: E, behavior: &Behavior) -> 
     if let Some(role) = behavior.role {
         element = element.role(role);
     }
+    if let Some(label) = behavior.aria_label.clone() {
+        element = element.aria_label(label);
+    }
+    if let Some(description) = behavior.aria_description.clone() {
+        element = element.aria_description(description);
+    }
     if let Some(selected) = behavior.aria_selected {
         element = element.aria_selected(selected);
+    }
+    if let Some(expanded) = behavior.aria_expanded {
+        element = element.aria_expanded(expanded);
+    }
+    if let Some(level) = behavior.aria_level {
+        element = element.aria_level(level);
+    }
+    if let Some(live) = behavior.aria_live {
+        element = element.aria_live(live);
     }
     if behavior.aria_active_descendant {
         element = element.aria_active_descendant();
@@ -2591,7 +2615,12 @@ fn warn_unhonoured_a11y(behavior: &Behavior, component: &str, honoured: &[&str])
         ("tab_index", behavior.tab_index.is_some()),
         ("tab_stop", behavior.tab_stop.is_some()),
         ("role", behavior.role.is_some()),
+        ("aria_label", behavior.aria_label.is_some()),
+        ("aria_description", behavior.aria_description.is_some()),
         ("aria_selected", behavior.aria_selected.is_some()),
+        ("aria_expanded", behavior.aria_expanded.is_some()),
+        ("aria_level", behavior.aria_level.is_some()),
+        ("aria_live", behavior.aria_live.is_some()),
         ("aria_active_descendant", behavior.aria_active_descendant),
     ];
     for (method, called) in asked {
@@ -4038,7 +4067,26 @@ fn apply_behavior(behavior: &mut Behavior, name: &str, args: &[Bridged]) {
                 .and_then(|value| value.as_str().ok())
                 .and_then(crate::a11y::role_from_name);
         }
+        "aria_label" => {
+            behavior.aria_label = args
+                .first()
+                .and_then(|value| value.as_str().ok())
+                .map(SharedString::from);
+        }
+        "aria_description" => {
+            behavior.aria_description = args
+                .first()
+                .and_then(|value| value.as_str().ok())
+                .map(SharedString::from);
+        }
         "aria_selected" => behavior.aria_selected = Some(flag.unwrap_or(true)),
+        "aria_expanded" => behavior.aria_expanded = Some(flag.unwrap_or(true)),
+        "aria_live" => {
+            behavior.aria_live = args
+                .first()
+                .and_then(|value| value.as_str().ok())
+                .and_then(crate::a11y::live_from_name);
+        }
         "aria_active_descendant" => behavior.aria_active_descendant = true,
         "row_count" => behavior.row_count = whole_count(args),
         "column_count" => behavior.column_count = whole_count(args),
@@ -4185,7 +4233,12 @@ mod motion_identity_tests {
             "role",
             &[Bridged::Str("list_box_option".to_owned())],
         );
+        apply_behavior(&mut behavior, "aria_label", &[Bridged::Str("Speaker".to_owned())]);
+        apply_behavior(&mut behavior, "aria_description", &[Bridged::Str("Claude warning".to_owned())]);
         apply_behavior(&mut behavior, "aria_selected", &[Bridged::Bool(true)]);
+        apply_behavior(&mut behavior, "aria_expanded", &[Bridged::Bool(true)]);
+        apply_behavior(&mut behavior, "aria_level", &[Bridged::Number(3.0)]);
+        apply_behavior(&mut behavior, "aria_live", &[Bridged::Str("polite".to_owned())]);
         apply_behavior(&mut behavior, "aria_active_descendant", &[]);
 
         let element = with_aria(div().id("option"), &behavior);
@@ -4193,7 +4246,29 @@ mod motion_identity_tests {
 
         let mut node = gpui::accesskit::Node::new(gpui::Role::Unknown);
         element.write_a11y_info(&mut node);
+        assert_eq!(node.label(), Some("Speaker"));
+        assert_eq!(node.description(), Some("Claude warning"));
         assert_eq!(node.is_selected(), Some(true));
+        assert_eq!(node.is_expanded(), Some(true));
+        assert_eq!(node.level(), Some(3));
+        assert_eq!(node.live(), Some(gpui::accesskit::Live::Polite));
+        assert!(node.is_live_atomic());
+
+        let mut assertive = Behavior::default();
+        apply_behavior(&mut assertive, "role", &[Bridged::Str("region".to_owned())]);
+        apply_behavior(&mut assertive, "aria_live", &[Bridged::Str("assertive".to_owned())]);
+        let mut assertive_node = gpui::accesskit::Node::new(gpui::Role::Unknown);
+        with_aria(div().id("alert"), &assertive).write_a11y_info(&mut assertive_node);
+        assert_eq!(assertive_node.live(), Some(gpui::accesskit::Live::Assertive));
+        assert!(assertive_node.is_live_atomic());
+
+        let mut silent = Behavior::default();
+        apply_behavior(&mut silent, "role", &[Bridged::Str("region".to_owned())]);
+        apply_behavior(&mut silent, "aria_live", &[Bridged::Str("off".to_owned())]);
+        let mut silent_node = gpui::accesskit::Node::new(gpui::Role::Unknown);
+        with_aria(div().id("silent"), &silent).write_a11y_info(&mut silent_node);
+        assert_eq!(silent_node.live(), Some(gpui::accesskit::Live::Off));
+        assert!(!silent_node.is_live_atomic());
     }
 
     /// A tracked handle carries the tab order, because the element stops
