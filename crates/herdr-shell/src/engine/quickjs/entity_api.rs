@@ -108,6 +108,26 @@ pub fn install(ctx: &Ctx<'_>, module: &Object<'_>, runtime: Weak<ShellRuntime>) 
         "__editor_lsp_handlers",
         LanguageHandlers::SLOTS.map(|(name, _)| name).to_vec(),
     )?;
+    let history_runtime = runtime.clone();
+    globals.set(
+        "__textarea_history",
+        Func::from(move |ctx: Ctx<'_>, handle: EntityHandle| {
+            let runtime = history_runtime.clone();
+            let state = live_textarea(&ctx, &runtime, handle)?;
+            let snapshot = scope::with_current_app(|cx| state.read(cx).history_snapshot())
+                .ok_or_else(|| needs_call(&ctx, "history_snapshot()"))?;
+            Ok::<_, rquickjs::Error>(Func::from(
+                move |ctx: Ctx<'_>, target: EntityHandle| -> JsResult<()> {
+                    refuse_mutation_in_render(&ctx, "restore_history")?;
+                    let state = live_textarea(&ctx, &runtime, target)?;
+                    scope::with_current(|window, cx| {
+                        state.update(cx, |state, cx| state.restore_history(&snapshot, window, cx))
+                    })
+                    .ok_or_else(|| needs_call(&ctx, "restore_history()"))
+                },
+            ))
+        }),
+    )?;
     for multiline in [false, true] {
         let token_runtime = runtime.clone();
         globals.set(
@@ -122,9 +142,10 @@ pub fn install(ctx: &Ctx<'_>, module: &Object<'_>, runtime: Weak<ShellRuntime>) 
                       method: String,
                       args: super::PlainDataArguments|
                       -> JsResult<super::DataResult> {
-                    if !crate::input_tokens::METHODS
-                        .iter()
-                        .any(|(name, _, readonly)| *name == method && *readonly)
+                    if !(multiline && method == "scroll_state")
+                        && !crate::input_tokens::METHODS
+                            .iter()
+                            .any(|(name, _, readonly)| *name == method && *readonly)
                     {
                         refuse_mutation_in_render(&ctx, &method)?;
                     }
@@ -134,6 +155,22 @@ pub fn install(ctx: &Ctx<'_>, module: &Object<'_>, runtime: Weak<ShellRuntime>) 
                             let state = runtime.entities().textarea(handle).ok_or_else(|| {
                                 anyhow::anyhow!("textarea state has been released")
                             })?;
+                            match method.as_str() {
+                                "scroll_state" => {
+                                    return Ok(crate::input_tokens::scroll_state(state.read(cx)));
+                                }
+                                "undo" | "redo" => {
+                                    state.update(cx, |state, cx| {
+                                        if method == "undo" {
+                                            state.undo(&gpui_base::input::Undo, window, cx);
+                                        } else {
+                                            state.redo(&gpui_base::input::Redo, window, cx);
+                                        }
+                                    });
+                                    return Ok(crate::ComponentDataValue::Null);
+                                }
+                                _ => {}
+                            }
                             crate::input_tokens::invoke_textarea(
                                 &state, &method, &args.0, window, cx,
                             )

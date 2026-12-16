@@ -3691,11 +3691,11 @@ impl<M: InputModeKind> InputBaseState<M> {
         recorded
     }
 
-    pub(super) fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
         self.replay_history(true, window, cx);
     }
 
-    pub(super) fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
         self.replay_history(false, window, cx);
     }
 
@@ -9906,6 +9906,35 @@ mod tests {
     /// Unlike `set_value`, `replace_all` records the change so the user can
     /// undo it back to the previous text and redo to the new text.
     #[gpui::test]
+    fn textarea_history_and_edges(cx: &mut TestAppContext) {
+        let view = InputView::build_textarea(cx, |state| state);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        cx.update(|window, cx| {
+            view.input.update(cx, |state, cx| {
+                state.set_value("a", window, cx);
+                state.replace_all("abc", window, cx);
+                state.replace_all("d", window, cx);
+                state.undo(&Undo, window, cx);
+                state.set_selected_range(1..2, cx);
+                let snapshot = state.history_snapshot();
+                state.set_value("", window, cx);
+                state.restore_history(&snapshot, window, cx);
+                assert_eq!(state.selected_range(), 1..2);
+                state.redo(&Redo, window, cx);
+                assert_eq!(state.value(), "d");
+                state.undo(&Undo, window, cx);
+                state.undo(&Undo, window, cx);
+                assert_eq!(state.value(), "a");
+                state.input_bounds.size.height = px(20.);
+                state.scroll_height_f64 = 60.;
+                state.scroll_y_f64 = -50.;
+                assert_eq!(state.scroll_state().max_y, 40.);
+                assert_eq!(state.scroll_state().y, 40.);
+            });
+        });
+    }
+
+    #[gpui::test]
     fn test_replace_all_preserves_undo_history(cx: &mut TestAppContext) {
         let input_view = InputView::build(cx, |state| state);
         let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
@@ -14351,8 +14380,51 @@ impl<M: crate::input::MultiLineMode> InputBaseState<M> {
     }
 }
 
-/// Methods that only ordinary multi-line text offers.
+pub struct TextareaHistorySnapshot {
+    content: crate::input::InputContent,
+    selections: Vec<CursorSelection>,
+    history: UndoManager,
+}
+
+pub struct TextareaScrollState {
+    pub y: f64,
+    pub max_y: f64,
+    pub viewport_height: f64,
+    pub content_height: f64,
+}
+
 impl InputBaseState<crate::input::TextareaMode> {
+    pub fn history_snapshot(&self) -> TextareaHistorySnapshot {
+        TextareaHistorySnapshot {
+            content: self.content(),
+            selections: self.selections.iter().copied().collect(),
+            history: self.undo_manager.snapshot(),
+        }
+    }
+
+    pub fn restore_history(
+        &mut self,
+        snapshot: &TextareaHistorySnapshot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_value(snapshot.content.clone(), window, cx);
+        self.restore_selections(Some(snapshot.selections.clone()));
+        self.undo_manager = snapshot.history.clone();
+    }
+
+    pub fn scroll_state(&self) -> TextareaScrollState {
+        let viewport_height = f64::from(f32::from(self.input_bounds.size.height));
+        let content_height = self.content_height_f64();
+        let max_y = (content_height - viewport_height).max(0.);
+        TextareaScrollState {
+            y: (-self.scroll_y_f64()).clamp(0., max_y),
+            max_y,
+            viewport_height,
+            content_height,
+        }
+    }
+
     /// Create a multi-line text state.
     ///
     /// Being multi-line is carried by the mode, not by the layout, so the

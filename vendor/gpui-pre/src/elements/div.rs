@@ -793,6 +793,19 @@ pub trait InteractiveElement: Sized {
     /// Retrieve the interactivity state associated with this element
     fn interactivity(&mut self) -> &mut Interactivity;
 
+    /// Reports transitions so feedback can be cleared even on cancellation outside the window.
+    fn on_file_drag(
+        mut self,
+        listener: impl Fn(Option<(&crate::ExternalPaths, Point<Pixels>)>, &mut Window, &mut App)
+        + 'static,
+    ) -> Self
+    where
+        Self: Sized,
+    {
+        self.interactivity().file_hover = Some(Rc::new(listener));
+        self
+    }
+
     /// Assign this element to a group of elements that can be styled together
     fn group(mut self, group: impl Into<SharedString>) -> Self {
         self.interactivity().group = Some(group.into());
@@ -2280,6 +2293,8 @@ pub struct Interactivity {
     pub(crate) mouse_pressure_listeners: Vec<MousePressureListener>,
     pub(crate) mouse_move_listeners: Vec<MouseMoveListener>,
     pub(crate) mouse_exit_listeners: Vec<MouseExitListener>,
+    pub(crate) file_hover:
+        Option<Rc<dyn Fn(Option<(&crate::ExternalPaths, Point<Pixels>)>, &mut Window, &mut App)>>,
     pub(crate) file_drop_exit_listeners: Vec<FileDropExitListener>,
     pub(crate) scroll_listeners: Vec<ScrollListener>,
     pub(crate) pinch_listeners: Vec<PinchListener>,
@@ -2534,6 +2549,7 @@ impl Interactivity {
             || !self.mouse_down_listeners.is_empty()
             || !self.mouse_move_listeners.is_empty()
             || !self.mouse_exit_listeners.is_empty()
+            || self.file_hover.is_some()
             || !self.file_drop_exit_listeners.is_empty()
             || !self.click_listeners.is_empty()
             || !self.aux_click_listeners.is_empty()
@@ -3065,6 +3081,49 @@ impl Interactivity {
         }
 
         if let Some(element_state) = element_state {
+            if let Some(listener) = self.file_hover.take() {
+                let active = element_state
+                    .file_hover_active
+                    .get_or_insert_with(Default::default)
+                    .clone();
+                let transition = move |next: Option<(&crate::ExternalPaths, Point<Pixels>)>,
+                                       window: &mut Window,
+                                       cx: &mut App| {
+                    if active.replace(next.is_some()) != next.is_some() {
+                        listener(next, window, cx);
+                    }
+                };
+                let moved = transition.clone();
+                let target = hitbox.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        let drag = cx.active_drag.as_ref().map(|drag| drag.value.clone());
+                        let paths = drag
+                            .as_ref()
+                            .and_then(|value| value.downcast_ref::<crate::ExternalPaths>());
+                        moved(
+                            paths
+                                .filter(|_| target.id.is_hovered_ignoring_last_input(window))
+                                .map(|p| (p, event.position)),
+                            window,
+                            cx,
+                        );
+                    }
+                });
+                let released = transition.clone();
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        released(None, window, cx);
+                    }
+                });
+                window.on_mouse_event(move |event: &FileDropEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture
+                        && matches!(event, FileDropEvent::Exited | FileDropEvent::Ended)
+                    {
+                        transition(None, window, cx);
+                    }
+                });
+            }
             if !click_listeners.is_empty()
                 || !aux_click_listeners.is_empty()
                 || drag_listener.is_some()
@@ -3748,6 +3807,7 @@ pub struct InteractiveElementState {
     pub(crate) focus_handle: Option<FocusHandle>,
     pub(crate) clicked_state: Option<Rc<RefCell<ElementClickedState>>>,
     pub(crate) hover_state: Option<Rc<RefCell<ElementHoverState>>>,
+    file_hover_active: Option<Rc<Cell<bool>>>,
     pub(crate) hover_listener_state: Option<Rc<RefCell<bool>>>,
     pub(crate) pending_mouse_down: Option<Rc<RefCell<Option<MouseDownEvent>>>>,
     /// Set to the window's [`focus_generation`](crate::Window::focus_generation)

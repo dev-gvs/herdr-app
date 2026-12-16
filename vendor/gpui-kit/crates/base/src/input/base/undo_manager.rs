@@ -14,7 +14,7 @@ pub(crate) enum EditIntent {
     Atomic,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct UndoTransaction {
     intent: EditIntent,
     changes: Vec<Change>,
@@ -36,7 +36,7 @@ struct UndoTransaction {
 
 /// A batch of changes being collected between `begin_transaction` and the
 /// matching `commit_transaction`.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct PendingTransaction {
     intent: EditIntent,
     changes: Vec<Change>,
@@ -62,7 +62,7 @@ pub(crate) struct Replay {
 /// multi-cursor edit) bracket those changes with `begin_transaction` and
 /// `commit_transaction`. The bracket nests, so an outer caller can group
 /// several already-bracketed edits into one undo entry.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct UndoManager {
     undo_transactions: Vec<UndoTransaction>,
     redo_transactions: Vec<UndoTransaction>,
@@ -310,6 +310,14 @@ impl UndoManager {
     }
 
     /// Close every open bracket, committing whatever they collected.
+    pub(super) fn snapshot(&self) -> Self {
+        let mut history = self.clone();
+        // An in-progress IME transaction will never receive its commit after a remount.
+        history.commit_all_transactions();
+        history.break_transaction_coalescing();
+        history
+    }
+
     fn commit_all_transactions(&mut self) {
         if self.transaction_depth == 0 {
             return;

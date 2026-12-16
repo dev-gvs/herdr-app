@@ -393,6 +393,7 @@ struct Behavior {
     /// on an outside press through exactly this listener, and until now a
     /// script had no way to.
     on_mouse_down_out: Option<CallbackId>,
+    on_file_drag: Option<CallbackId>,
     on_drop: Option<CallbackId>,
     drag_paths: Option<crate::DraggedPaths>,
     /// Wheel and trackpad scrolling over this element.
@@ -627,6 +628,7 @@ impl Behavior {
             || self.on_mouse_move.is_some()
             || self.on_hover.is_some()
             || self.on_key_down.is_some()
+            || self.on_file_drag.is_some()
             || self.on_drop.is_some()
             || self.drag_paths.is_some()
             || self.on_key_up.is_some()
@@ -2452,11 +2454,26 @@ where
             cx.new(|_| crate::drag_paths::DraggedPathsPreview { paths: paths.clone(), cursor_offset })
         });
     }
+    if let Some(callback) = behavior.on_file_drag {
+        let runtime = Rc::downgrade(runtime);
+        element = element.on_file_drag(move |hover, window, cx| {
+            if let Some(runtime) = runtime.upgrade() {
+                let paths = hover.map_or(&[][..], |(paths, _)| paths.paths());
+                runtime.dispatch_files(
+                    callback,
+                    paths,
+                    Some(hover.map(|(_, position)| position)),
+                    window,
+                    cx,
+                );
+            }
+        });
+    }
     if let Some(callback) = behavior.on_drop {
         let runtime = Rc::downgrade(runtime);
         element = element.on_drop(move |paths: &gpui::ExternalPaths, window, cx| {
             if let Some(runtime) = runtime.upgrade() {
-                runtime.dispatch_file_drop(callback, paths.paths(), window, cx);
+                runtime.dispatch_files(callback, paths.paths(), None, window, cx);
             }
         });
     }
@@ -2729,6 +2746,7 @@ fn warn_unhonoured_input(component: &Component, behavior: &Behavior) {
     let asked = [
         ("on_key_down", behavior.on_key_down.is_some()),
         ("on_key_up", behavior.on_key_up.is_some()),
+        ("on_file_drag", behavior.on_file_drag.is_some()),
         ("on_drop", behavior.on_drop.is_some()),
         ("drag_paths", behavior.drag_paths.is_some()),
         (
@@ -3507,6 +3525,7 @@ pub(in crate::materialize) fn resolve_ops(
                 "on_mouse_up_back" => behavior.on_mouse_up.push((MouseButton::Navigate(NavigationDirection::Back), *id)),
                 "on_mouse_up_forward" => behavior.on_mouse_up.push((MouseButton::Navigate(NavigationDirection::Forward), *id)),
                 "on_mouse_down_out" => behavior.on_mouse_down_out = Some(*id),
+                "on_file_drag" => behavior.on_file_drag = Some(*id),
                 "on_drop" => behavior.on_drop = Some(*id),
                 "on_scroll_wheel" => behavior.on_scroll_wheel = Some(*id),
                 "on_pinch" => behavior.on_pinch = Some(*id),

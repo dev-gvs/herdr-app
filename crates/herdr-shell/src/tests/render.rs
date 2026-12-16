@@ -5636,6 +5636,66 @@ export default class ZeroScale extends View {
 /// is part of that: the layout default is one row even for a textarea, so a
 /// binding that dropped `rows` would produce something shaped like an input.
 #[gpui::test]
+fn external_file_hover_transitions(cx: &mut TestAppContext) {
+    use gpui::{ExternalPaths, FileDropEvent, InputEvent as _};
+    cx.update(crate::init);
+    let runtime = ShellRuntime::new_isolated().unwrap();
+    cx.update(|cx| runtime.set_global(cx));
+    let source = r#"
+import { View, div } from "gpui-kit";
+export default class extends View {
+  init() { this.log = ""; }
+  render() {
+    return div().w(100).h(100).on_file_drag(e => {
+      this.log += e.active ? e.paths[0] + e.position.x : e.paths.length === 0 ? "-" : "bad";
+    }).on_drop(() => { this.log += "drop"; }).child(this.log);
+  }
+}
+"#;
+    let ty = runtime.load_source("hover", source).unwrap();
+    let (object, view, mut visual) = {
+        let runtime_init = runtime.clone();
+        let mut mounted_object = None;
+        let window = cx.add_window(|window, cx| {
+            let object = runtime_init.instantiate(&ty, window, cx).unwrap();
+            mounted_object = Some(object.clone());
+            ScriptView::new(runtime_init, object)
+        });
+        let view = window.entity(cx).unwrap();
+        let visual = VisualTestContext::from_window(*window.deref(), cx);
+        (mounted_object.unwrap(), view, visual)
+    };
+    let _ = &view;
+    let position = point(px(10.), px(10.));
+    let enter = || FileDropEvent::Entered {
+        position,
+        paths: ExternalPaths([PathBuf::from("/a")].into_iter().collect()),
+    };
+    for event in [
+        enter(),
+        FileDropEvent::Pending { position },
+        FileDropEvent::Pending {
+            position: point(px(200.), px(10.)),
+        },
+        FileDropEvent::Pending { position },
+        FileDropEvent::Exited,
+        enter(),
+        FileDropEvent::Ended,
+        enter(),
+        FileDropEvent::Submit { position },
+    ] {
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        visual.update(|window, cx| {
+            window.dispatch_event(event.to_platform_input(), cx);
+        });
+    }
+    let tree = visual
+        .update(|window, cx| runtime.render_to_spec(&object, None, window, cx))
+        .unwrap();
+    assert!(tree.contains("/a10-/a10-/a10-/a10-drop"), "{tree}");
+}
+
+#[gpui::test]
 fn a_textarea_holds_multi_line_state_beside_an_input(cx: &mut TestAppContext) {
     cx.update(|cx| crate::init(cx));
 
@@ -5649,6 +5709,24 @@ export default class Note extends View {
   init() {
     this.title = InputState.new({ value: "Shopping" });
     this.body = TextareaState.new({ placeholder: "Notes", value: "milk", rows: 6 });
+    const draft = TextareaState.new({ value: "😀" });
+    draft.set_selected_range({start: 2, end: 2});
+    draft.replace("x");
+    draft.replace("y");
+    draft.undo();
+    const saved = draft.history_snapshot();
+    draft.release();
+    this.body.restore_history(saved);
+    this.body.restore_history({});
+    if (this.body.value() !== "😀x" || this.body.selected_range().start !== 3) throw Error("history");
+    this.body.redo();
+    if (this.body.value() !== "😀xy") throw Error("redo");
+    this.body.undo();
+    this.body.undo();
+    if (this.body.value() !== "😀") throw Error("undo");
+    const scroll = this.body.scroll_state();
+    if (scroll.y !== 0 || scroll.can_scroll_up || scroll.can_scroll_down) throw Error("scroll");
+    this.body.set_value("milk");
     this.body.on("change", () => {});
     this.body.set_soft_wrap(true);
     this.body.set_auto_grow(3, 12);

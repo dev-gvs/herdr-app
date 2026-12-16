@@ -8,6 +8,18 @@ use gpui_base::input::{
 };
 use std::rc::Rc;
 
+pub(crate) fn scroll_state(state: &TextareaState) -> Data {
+    let scroll = state.scroll_state();
+    object([
+        ("y", Data::Number(scroll.y)),
+        ("max_y", Data::Number(scroll.max_y)),
+        ("viewport_height", Data::Number(scroll.viewport_height)),
+        ("content_height", Data::Number(scroll.content_height)),
+        ("can_scroll_up", Data::Boolean(scroll.y > 0.)),
+        ("can_scroll_down", Data::Boolean(scroll.y < scroll.max_y)),
+    ])
+}
+
 fn object(fields: impl IntoIterator<Item = (&'static str, Data)>) -> Data {
     Data::Object(
         fields

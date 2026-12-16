@@ -6444,6 +6444,13 @@ impl Window {
                 }
                 FileDropEvent::Ended => {
                     cx.end_platform_drag(self.handle.window_id());
+                    if cx
+                        .active_drag
+                        .as_ref()
+                        .is_some_and(|drag| drag.value.is::<crate::ExternalPaths>())
+                    {
+                        cx.active_drag.take();
+                    }
                     self.refresh();
                     PlatformInput::FileDrop(FileDropEvent::Ended)
                 }

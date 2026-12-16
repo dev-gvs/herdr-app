@@ -817,6 +817,7 @@ declare module "gpui-kit" {
      */
     drag_paths<Self extends Element>(this: Self, paths: string[], options?: { on?: string | null }): Self;
     /** Files dropped from outside the app, as absolute paths. Use on a plain layout element. */
+    on_file_drag<Self extends Element>(this: Self, handler: (event: { active: boolean; paths: string[]; position?: Point }, cx: Context) => void): Self;
     on_drop<Self extends Element>(this: Self, handler: (event: { paths: string[] }, cx: Context) => void): Self;
     /**
      * GPUI `InteractiveElement::on_scroll_wheel`: wheel and trackpad scrolling
@@ -21588,7 +21589,13 @@ declare module "gpui-base" {
    * textarea that says nothing else is the height of an input. Pass `rows`,
    * call `set_auto_grow(...)`, or size the element with `.h(...)`.
    */
+  export interface TextareaHistorySnapshot { readonly textareaHistory: unique symbol }
   export interface TextareaState {
+    undo(): void;
+    redo(): void;
+    scroll_state(): { y: number; max_y: number; viewport_height: number; content_height: number; can_scroll_up: boolean; can_scroll_down: boolean };
+    history_snapshot(): TextareaHistorySnapshot;
+    restore_history(snapshot: TextareaHistorySnapshot): void;
     content(): InputContent;
     tokens(): InlineTokenSpan[];
     replace_with_token(token: InlineToken): void;

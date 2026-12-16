@@ -4450,10 +4450,11 @@ impl ShellRuntime {
         scheduler::drain_runtime_jobs(self, window, cx);
     }
 
-    pub(crate) fn dispatch_file_drop(
+    pub(crate) fn dispatch_files(
         self: &Rc<Self>,
         id: CallbackId,
         paths: &[std::path::PathBuf],
+        hover: Option<Option<gpui::Point<gpui::Pixels>>>,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -4465,6 +4466,12 @@ impl ShellRuntime {
                 files.set(index, path)?;
             }
             payload.set("paths", files)?;
+            if let Some(position) = hover {
+                payload.set("active", position.is_some())?;
+                if let Some(position) = position {
+                    set_pointer_geometry(&ctx, &payload, position, None)?;
+                }
+            }
             Ok(payload)
         });
     }
@@ -6571,7 +6578,17 @@ globalThis.__gpui = (() => {
     return handlers;
   };
 
+  const histories = new WeakMap();
   const textareaState = (handle) => ({
+    undo: () => { __textarea_token_call(handle, "undo", []); },
+    redo: () => { __textarea_token_call(handle, "redo", []); },
+    scroll_state: () => __textarea_token_call(handle, "scroll_state", []),
+    history_snapshot: () => {
+      const key = Object.freeze({});
+      histories.set(key, __textarea_history(handle));
+      return key;
+    },
+    restore_history: snapshot => { histories.get(snapshot)?.(handle); },
     ...tokenStateMethods(handle, __textarea_token_call),
     __handle: handle,
     value: () => __textarea_value(handle),
@@ -7720,6 +7737,7 @@ impl ShellRuntime {
                 "on_mouse_up",
                 "on_window_mouse_up",
                 "on_mouse_down_out",
+                "on_file_drag",
                 "on_drop",
                 "on_scroll_wheel",
                 "on_pinch",
@@ -8744,6 +8762,7 @@ impl ShellRuntime {
             | "on_key_up"
             | "on_modifiers_changed"
             | "on_mouse_down_out"
+            | "on_file_drag"
             | "on_drop"
             | "on_scroll_wheel"
             | "on_pinch"
@@ -10798,6 +10817,7 @@ fn callback_op_name(method: &str) -> Option<&'static str> {
         "on_key_up" => "on_key_up",
         "on_modifiers_changed" => "on_modifiers_changed",
         "on_mouse_down_out" => "on_mouse_down_out",
+        "on_file_drag" => "on_file_drag",
         "on_drop" => "on_drop",
         "on_scroll_wheel" => "on_scroll_wheel",
         "on_pinch" => "on_pinch",

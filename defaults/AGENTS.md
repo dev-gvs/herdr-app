@@ -1353,6 +1353,13 @@ definite height from their container: a `flex_1()` chain with no explicit
 `h(n)` anywhere lays out at zero and draws nothing. `track_scroll` works on a
 plain scroll area and the virtual-list pair; `list` and `uniform_list` keep
 their own position, so pair a `Scrollbar` of the same id instead.
+Use `TextareaState.scroll_state()` to check `can_scroll_up` and `can_scroll_down`
+before passing page keys to a parent. Use `undo()` and `redo()` for edits.
+Keep the opaque result of `history_snapshot()` in memory and call
+`restore_history(snapshot)` after remounting in the same runtime.
+
+`.on_file_drag((event, cx) => …)` reports external file entry with `active`,
+`paths` and window `position`. Clear feedback when `active` becomes false.
 `.on_drop((event, cx) => …)` on a plain layout element receives external files as
 `event.paths` (absolute paths). The feedback form accepts dropped images with
 the same limits, previews and removal as picked images.
