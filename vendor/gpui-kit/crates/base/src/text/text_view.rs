@@ -146,8 +146,14 @@ impl Link {
     }
 }
 
-pub(crate) type LinkClickHandlerFn =
-    dyn Fn(&SharedString, &ClickEvent, &mut Window, &mut App) + Send + Sync;
+type MenuHandler = dyn Fn(&SharedString, gpui::Point<Pixels>, &mut Window, &mut App) + Send + Sync;
+#[derive(Clone, Default)]
+pub(crate) struct LinkHandlers {
+    pub(super) click: Option<Arc<LinkClickHandlerFn>>,
+    pub(super) menu: Option<Arc<MenuHandler>>,
+}
+
+type LinkClickHandlerFn = dyn Fn(&SharedString, &ClickEvent, &mut Window, &mut App) + Send + Sync;
 
 /// HERDR: a selection a person finished making in a [`TextView`], as
 /// [`TextView::on_selection_change`] reports it.
@@ -222,32 +228,43 @@ pub(crate) type RevealHandlerFn = dyn Fn(Bounds<Pixels>, &mut Window, &mut App);
 pub(super) fn linked_image(
     image: Stateful<Img>,
     url: SharedString,
-    click_handler: Option<Arc<LinkClickHandlerFn>>,
+    click_handler: Option<Arc<LinkHandlers>>,
 ) -> Stateful<Img> {
+    let menu_url = url.clone();
+    let menu = click_handler.as_ref().and_then(|h| h.menu.clone());
     let aux_url = url.clone();
     let aux_handler = click_handler.clone();
     image
         .cursor_pointer()
+        .when_some(menu, |image, menu| {
+            image.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                cx.stop_propagation();
+                menu(&menu_url, event.position, window, cx);
+            })
+        })
         .on_click(move |event, window, cx| {
             TextSelection::end(window, cx);
             cx.stop_propagation();
             handle_link_click(&click_handler, url.clone(), event.clone(), window, cx);
         })
         .on_aux_click(move |event, window, cx| {
-            TextSelection::end(window, cx);
             cx.stop_propagation();
+            if event.is_right_click() && aux_handler.as_ref().is_some_and(|h| h.menu.is_some()) {
+                return;
+            }
+            TextSelection::end(window, cx);
             handle_link_click(&aux_handler, aux_url.clone(), event.clone(), window, cx);
         })
 }
 
 pub(crate) fn handle_link_click(
-    handler: &Option<Arc<LinkClickHandlerFn>>,
+    handler: &Option<Arc<LinkHandlers>>,
     url: SharedString,
     event: ClickEvent,
     window: &mut Window,
     cx: &mut App,
 ) {
-    if let Some(handler) = handler {
+    if let Some(handler) = handler.as_ref().and_then(|h| h.click.as_ref()) {
         handler(&url, &event, window, cx);
     } else if match &event {
         ClickEvent::Mouse(click) => {
@@ -294,7 +311,8 @@ pub struct TextView {
     code_block_actions: Option<Arc<CodeBlockActionsFn>>,
     code_block_highlighter: Option<Arc<CodeBlockHighlighterFn>>,
     table_actions: Option<Arc<TableActionsFn>>,
-    link_click_handler: Option<Arc<LinkClickHandlerFn>>,
+    source_reveal: Option<Range<usize>>,
+    link_click_handler: Option<Arc<LinkHandlers>>,
     link_hook: Option<Arc<LinkFn>>,
     link_tooltip: Option<Arc<LinkTooltipFn>>,
     task_toggle_handler: Option<Arc<TaskToggleHandlerFn>>,
@@ -350,6 +368,7 @@ impl TextView {
             code_block_actions: None,
             code_block_highlighter: None,
             table_actions: None,
+            source_reveal: None,
             link_click_handler: None,
             link_hook: None,
             link_tooltip: None,
@@ -382,6 +401,7 @@ impl TextView {
             code_block_actions: None,
             code_block_highlighter: None,
             table_actions: None,
+            source_reveal: None,
             link_click_handler: None,
             link_hook: None,
             link_tooltip: None,
@@ -414,6 +434,7 @@ impl TextView {
             code_block_actions: None,
             code_block_highlighter: None,
             table_actions: None,
+            source_reveal: None,
             link_click_handler: None,
             link_hook: None,
             link_tooltip: None,
@@ -614,6 +635,36 @@ impl TextView {
         self
     }
 
+    pub fn on_link_context_menu<F>(mut self, handler: F) -> Self
+    where
+        F: Fn(&SharedString, gpui::Point<Pixels>, &mut Window, &mut App) + Send + Sync + 'static,
+    {
+        Arc::make_mut(self.link_click_handler.get_or_insert_with(Default::default)).menu =
+            Some(Arc::new(handler));
+        self
+    }
+
+    pub fn reveal_source_range(mut self, range: Range<usize>) -> Self {
+        self.source_reveal = Some(range);
+        self
+    }
+
+    pub fn image_max_size(mut self, width: Pixels, height: Pixels) -> Self {
+        Arc::make_mut(&mut self.markdown_extensions).image_limit = Some(gpui::size(width, height));
+        self
+    }
+
+    pub fn link_chips(
+        mut self,
+        matches: Vec<(bool, String)>,
+        render: impl Fn(usize, SharedString) -> crate::InlineElement + Send + Sync + 'static,
+    ) -> Self {
+        let ext = Arc::make_mut(&mut self.markdown_extensions);
+        ext.chips = matches;
+        ext.chip_renderer = Some(Arc::new(render));
+        self
+    }
+
     /// Handle pointer events on rendered links.
     ///
     /// The handler receives the resolved URL and the original GPUI click event.
@@ -622,7 +673,8 @@ impl TextView {
     where
         F: Fn(&SharedString, &ClickEvent, &mut Window, &mut App) + Send + Sync + 'static,
     {
-        self.link_click_handler = Some(Arc::new(handler));
+        Arc::make_mut(self.link_click_handler.get_or_insert_with(Default::default)).click =
+            Some(Arc::new(handler));
         self
     }
 
@@ -1029,6 +1081,7 @@ impl Element for TextView {
             }
             // HERDR: apply Markdown source-range highlights.
             state.apply_source_highlights(&self.source_highlights, cx);
+            state.observe_source(self.source_reveal.clone(), cx);
         });
 
         let focus_handle = state.read(cx).focus_handle.clone();
@@ -1219,16 +1272,25 @@ impl Element for TextView {
             let progress = state.update(cx, |state, _| {
                 state.pending_reveal.as_mut().map(PendingReveal::progress)
             });
-            match progress {
-                Some(RevealProgress::Shown) => {
-                    state.update(cx, |state, _| state.pending_reveal = None);
+            if self.source_reveal.is_some() {
+                if let Some(RevealProgress::Shown(line) | RevealProgress::Hidden(line)) = progress
+                    && state.update(cx, |s, _| s.last_line_report.replace(line) != Some(line))
+                    && let Some(handler) = self.reveal_handler.clone()
+                {
+                    window.defer(cx, move |window, cx| handler(line, window, cx));
                 }
-                Some(RevealProgress::Hidden(line)) => {
-                    if let Some(handler) = &self.reveal_handler {
-                        handler(line, window, cx);
+            } else {
+                match progress {
+                    Some(RevealProgress::Shown(_)) => {
+                        state.update(cx, |state, _| state.pending_reveal = None);
                     }
+                    Some(RevealProgress::Hidden(line)) => {
+                        if let Some(handler) = &self.reveal_handler {
+                            handler(line, window, cx);
+                        }
+                    }
+                    Some(RevealProgress::NotLaidOut) | None => {}
                 }
-                Some(RevealProgress::NotLaidOut) | None => {}
             }
         }
 
@@ -4362,6 +4424,68 @@ mod tests {
         );
 
         assert_eq!(cx.opened_url(), None);
+    }
+
+    #[gpui::test]
+    fn link_menu_and_visible_source_bounds(cx: &mut TestAppContext) {
+        use std::rc::Rc;
+        struct Root {
+            menu: Arc<std::sync::Mutex<Vec<SharedString>>>,
+            reports: Rc<std::cell::Cell<usize>>,
+        }
+        impl Render for Root {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let menu = self.menu.clone();
+                let reports = self.reports.clone();
+                TextView::markdown("menu", "[example](test://link) hello")
+                    .link_chips(
+                        vec![(false, "test://".into()), (true, "test://link".into())],
+                        |ix, label| {
+                            assert_eq!(ix, 1);
+                            assert_eq!(label, "example");
+                            crate::InlineElement::new(div().child(label))
+                        },
+                    )
+                    .on_link_context_menu(move |url, _, _, _| {
+                        menu.lock().unwrap().push(url.clone())
+                    })
+                    .on_link_click(|_, _, _, _| panic!("unexpected activation"))
+                    .reveal_source_range(23..28)
+                    .on_reveal(move |line, _, _| {
+                        assert!(line.size.height > px(0.));
+                        reports.set(reports.get() + 1);
+                    })
+            }
+        }
+        cx.update(crate::init);
+        let menu = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let reports = Rc::new(std::cell::Cell::new(0));
+        let capture = menu.clone();
+        let counts = reports.clone();
+        let (_, cx) = cx.add_window_view(move |_, _| Root {
+            menu: capture,
+            reports: counts,
+        });
+        cx.run_until_parked();
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+        }
+        assert_eq!(reports.get(), 1);
+        cx.simulate_mouse_down(
+            point(px(8.), px(8.)),
+            MouseButton::Right,
+            Modifiers::default(),
+        );
+        cx.simulate_mouse_up(
+            point(px(8.), px(8.)),
+            MouseButton::Right,
+            Modifiers::default(),
+        );
+        assert_eq!(
+            menu.lock().unwrap().as_slice(),
+            &[SharedString::from("test://link")]
+        );
     }
 
     #[gpui::test]

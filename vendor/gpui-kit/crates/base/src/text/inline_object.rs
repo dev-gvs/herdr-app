@@ -197,14 +197,14 @@ pub(super) struct InlineObject {
     content: AnyElement,
     content_measured: bool,
     link: Option<super::node::LinkMark>,
-    link_click_handler: Option<Arc<super::text_view::LinkClickHandlerFn>>,
+    link_click_handler: Option<Arc<super::text_view::LinkHandlers>>,
 }
 
 impl InlineObject {
     pub fn link(
         mut self,
         link: Option<super::node::LinkMark>,
-        handler: Option<Arc<super::text_view::LinkClickHandlerFn>>,
+        handler: Option<Arc<super::text_view::LinkHandlers>>,
     ) -> Self {
         self.link = link;
         self.link_click_handler = handler;
@@ -363,6 +363,19 @@ impl Element for InlineObject {
             let link_hitbox = hitbox.clone();
             let link_view = view.clone();
             let handler = self.link_click_handler.clone();
+            if let Some(menu) = handler.as_ref().and_then(|h| h.menu.clone()) {
+                let url = link.url.clone();
+                let hitbox = link_hitbox.clone();
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    if phase.bubble()
+                        && event.button == MouseButton::Right
+                        && hitbox.is_hovered(window)
+                    {
+                        cx.stop_propagation();
+                        menu(&url, event.position, window, cx);
+                    }
+                });
+            }
             window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
                 if !phase.bubble()
                     || !link_hitbox.is_hovered(window)
@@ -372,8 +385,13 @@ impl Element for InlineObject {
                 {
                     return;
                 }
-                crate::TextSelection::end(window, cx);
                 cx.stop_propagation();
+                if event.button == MouseButton::Right
+                    && handler.as_ref().is_some_and(|h| h.menu.is_some())
+                {
+                    return;
+                }
+                crate::TextSelection::end(window, cx);
                 let click = gpui::ClickEvent::Mouse(gpui::MouseClickEvent {
                     down: MouseDownEvent {
                         button: event.button,

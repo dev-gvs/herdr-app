@@ -103,7 +103,10 @@ impl RenderContext {
     where
         F: Fn(&SharedString, &ClickEvent, &mut Window, &mut App) + Send + Sync + 'static,
     {
-        self.node.link_click_handler = Some(Arc::new(handler));
+        self.node.link_click_handler = Some(Arc::new(super::text_view::LinkHandlers {
+            click: Some(Arc::new(handler)),
+            menu: None,
+        }));
         self
     }
 

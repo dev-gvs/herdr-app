@@ -23,7 +23,7 @@ use crate::{
     async_util::{Receiver, Sender, unbounded},
     input::{self, SelectAll, a11y_text::A11yTextRuns},
     text::{
-        CodeBlockActionsFn, CodeBlockHighlighterFn, LinkClickHandlerFn, LinkFn, MarkdownExtensions,
+        CodeBlockActionsFn, CodeBlockHighlighterFn, LinkFn, LinkHandlers, MarkdownExtensions,
         RangeHighlight, RangeHighlightError, RenderedText, TableActionsFn, TaskToggleHandlerFn,
         TextViewStyle,
         document::ParsedDocument,
@@ -135,7 +135,7 @@ pub struct TextViewState {
     pub(super) code_block_highlighter: Option<std::sync::Arc<CodeBlockHighlighterFn>>,
     pub(super) table_actions: Option<std::sync::Arc<TableActionsFn>>,
     pub(super) image_source: Option<std::sync::Arc<super::text_view::ImageSourceFn>>,
-    pub(super) link_click_handler: Option<std::sync::Arc<LinkClickHandlerFn>>,
+    pub(super) link_click_handler: Option<std::sync::Arc<LinkHandlers>>,
     // HERDR: only views with a selection handler build reports.
     reports_selection: bool,
     /// HERDR: a selection settled or was cleared since the last paint.
@@ -185,6 +185,8 @@ pub struct TextViewState {
     /// The rendered text of `parsed_content`, built when first read.
     rendered_index: Arc<OnceLock<RenderedIndex>>,
     range_highlights: Option<Arc<RangeHighlightFrame>>,
+    observed_source: Option<(Range<usize>, usize)>,
+    pub(super) last_line_report: Option<gpui::Bounds<gpui::Pixels>>,
     pub(super) pending_reveal: Option<PendingReveal>,
     pub(super) selection_revision: usize,
     compatible_layout_update: bool,
@@ -289,6 +291,8 @@ impl TextViewState {
             full_update_revision: 0,
             rendered_index: Arc::default(),
             range_highlights: None,
+            observed_source: None,
+            last_line_report: None,
             pending_reveal: None,
             selection_revision: 0,
             compatible_layout_update: false,
@@ -425,7 +429,11 @@ impl TextViewState {
         markdown_extensions: Arc<MarkdownExtensions>,
         cx: &mut Context<Self>,
     ) {
-        if self.markdown_extensions.revision() == markdown_extensions.revision() {
+        if self.markdown_extensions.revision() == markdown_extensions.revision()
+            && self.markdown_extensions.image_limit == markdown_extensions.image_limit
+            && self.markdown_extensions.chip_renderer.is_none()
+            && markdown_extensions.chip_renderer.is_none()
+        {
             return;
         }
 
@@ -743,6 +751,28 @@ impl TextViewState {
         self.range_highlights = RangeHighlightFrame::new(&text, highlights)?.map(Arc::new);
         cx.notify();
         Ok(())
+    }
+
+    pub(super) fn observe_source(&mut self, source: Option<Range<usize>>, cx: &mut Context<Self>) {
+        let Some(source) = source.filter(|_| {
+            self.format == TextViewFormat::Markdown
+                && self.committed_revision >= self.full_update_revision
+        }) else {
+            if self.observed_source.take().is_some() {
+                self.pending_reveal = None;
+                self.last_line_report = None;
+            }
+            return;
+        };
+        let key = (source.clone(), self.committed_revision);
+        if self.observed_source.as_ref() != Some(&key) {
+            self.last_line_report = None;
+            self.observed_source = Some(key);
+        }
+        let text = self.rendered_text();
+        self.pending_reveal = text
+            .range_for_source(source)
+            .and_then(|range| PendingReveal::new(&text, &range, cx.background_executor().now()));
     }
 
     /// HERDR: maps highlights given as Markdown source ranges onto the
@@ -1299,7 +1329,7 @@ impl TextViewState {
         if pending.is_block() {
             // A block has no line to wait for.
             self.pending_reveal = None;
-        } else {
+        } else if self.observed_source.is_none() {
             window.request_animation_frame();
         }
         (request, reveal_block)

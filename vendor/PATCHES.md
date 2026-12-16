@@ -260,3 +260,9 @@ Run these once Stage 2a (GPUI `0.3.14`) and Stage 2b (`gpui-base`) are joined:
 9. **COLRv1 emoji & swash empty bitmap guard (G10, W3, W4)**: `cargo test --test colrv1` on Linux.
 10. **Live SVG/image reload, FileDrop, focus yield, mouse observers (G3, G4, G5, G6, G7, A2, W2, Win3)**: `src/window.rs` image/SVG/blur tests + `src/mods/lifecycle_tests.rs` drag/file-drop tests + `src/mods/render_tests.rs` animation test.
 11. **macOS keyboard/IME, Prohibited activation, & Liquid Glass blur (G2, G8, M4, M5, M7)**: `cargo test -p gpui-pre-macos` (8 `events::tests`), `src/keys.rs` & `src/terminal.rs` Option-as-Alt tests, `herdr-app check` Dock test, Vietnamese Telex / `Fn+Esc` / Caps Lock manual test, and blurred layout test on macOS 26+ (comparing with and without M7).
+
+### gpui-kit / gpui-base TextView
+
+Herdr mods need separate link context menus, selectable Markdown chips,
+proportional image limits and source-range line bounds for Find. Verify with
+`just test-base text::` and the herdr-shell render tests.

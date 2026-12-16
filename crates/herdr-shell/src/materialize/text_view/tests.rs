@@ -393,3 +393,32 @@ fn document_svg_images_cannot_read_local_files(cx: &mut TestAppContext) {
     let decoded = cx.update(|cx| decode_image(svg.as_bytes().to_vec(), cx.svg_renderer()));
     assert!(decoded.is_ok());
 }
+
+#[test]
+fn local_assets_are_relative() {
+    assert!(local_path("data/herdr-chat/media/foo.png"));
+    for path in [
+        "../a",
+        "mods/../secret",
+        "/etc/passwd",
+        "file:///etc",
+        "https://example.com",
+        "C:\\x",
+    ] {
+        assert!(!local_path(path));
+    }
+}
+
+#[gpui::test]
+fn app_home_images_decode_with_a_size_limit(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let assets = crate::AppAssets::new(home.path().to_owned());
+    let path = home.path().join("photo.png");
+    std::fs::write(&path, PNG).unwrap();
+    cx.update(|cx| {
+        assert!(local_image(&assets, "photo.png", cx.svg_renderer()).is_ok());
+        assert!(local_image(&assets, "../photo.png", cx.svg_renderer()).is_err());
+        std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(MAX_IMAGE_BYTES + 1).unwrap();
+        assert!(local_image(&assets, "photo.png", cx.svg_renderer()).is_err());
+    });
+}

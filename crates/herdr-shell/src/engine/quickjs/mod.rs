@@ -6787,6 +6787,31 @@ globalThis.__gpui = (() => {
     __apply(this.__id, "toggle_zoom", [dockTarget(group, api), groupNode(group, api)]);
     return this;
   };
+  methods.on_link_context_menu = function (handler) {
+    if (typeof handler !== "function") throw new TypeError("expected a function");
+    __apply(this.__id, "on_link_context_menu", [(event, cx) => handler(event.url, event.position, cx)]);
+    return this;
+  };
+  methods.image_max_size = function (width, height = width) {
+    if (![width, height].every(n => Number.isFinite(n) && n > 0))
+      throw new TypeError("expected positive image dimensions");
+    __apply(this.__id, "image_max_size", [width, height]);
+    return this;
+  };
+  methods.link_chip = function ({url, prefix, icon, icon_color, bg, border, color, radius = 4, px = 4}) {
+    if (typeof (url ?? prefix) !== "string" || ![radius, px].every(n => Number.isFinite(n) && n >= 0))
+      throw new TypeError("expected a link match and nonnegative sizes");
+    __apply(this.__id, "link_chip", [url ?? null, prefix ?? null, icon ?? null, icon_color ?? null,
+      bg ?? null, border ?? null, color ?? null, radius, px]);
+    return this;
+  };
+  methods.reveal_range = function (start, end, handler) {
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || typeof handler !== "function")
+      throw new TypeError("expected a source range and handler");
+    __apply(this.__id, "reveal_offsets", [start, end]);
+    __apply(this.__id, "reveal_range", [handler]);
+    return this;
+  };
   methods.max_lines = function (n) {
     if (!Number.isSafeInteger(n) || n < 1) throw new TypeError("max_lines expects a positive integer");
     __apply(this.__id, "max_lines", [n]);
@@ -8696,6 +8721,8 @@ impl ShellRuntime {
             }
             "on_click"
             | "on_link_click"
+            | "on_link_context_menu"
+            | "reveal_range"
             | "on_selection_change"
             | "on_task_toggle"
             | "on_resize"
@@ -8765,6 +8792,9 @@ impl ShellRuntime {
             "disabled"
             | "selectable"
             | "highlight_range"
+            | "image_max_size"
+            | "link_chip"
+            | "reveal_offsets"
             | "scrollable"
             | "text_style"
             | "max_lines"
@@ -8831,6 +8861,9 @@ impl ShellRuntime {
                     "disabled" => "disabled",
                     "selectable" => "selectable",
                     "highlight_range" => "highlight_range",
+                    "image_max_size" => "image_max_size",
+                    "link_chip" => "link_chip",
+                    "reveal_offsets" => "reveal_offsets",
                     "scrollable" => "scrollable",
                     "text_style" => "text_style",
                     "max_lines" => "max_lines",
@@ -10754,6 +10787,8 @@ fn callback_op_name(method: &str) -> Option<&'static str> {
     Some(match method {
         "on_click" => "on_click",
         "on_link_click" => "on_link_click",
+        "on_link_context_menu" => "on_link_context_menu",
+        "reveal_range" => "reveal_range",
         "on_selection_change" => "on_selection_change",
         "on_task_toggle" => "on_task_toggle",
         "on_mouse_move" => "on_mouse_move",

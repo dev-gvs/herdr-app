@@ -600,6 +600,38 @@ fn merge_children_with_mark(
         }
     }
 
+    if let Some(link) = &mark.link
+        && !merged_text.is_empty()
+        && merged_text == text
+        && let Some((ix, _)) = cx
+            .markdown_extensions
+            .chips
+            .iter()
+            .enumerate()
+            .filter(|(_, (exact, key))| {
+                if *exact {
+                    link.url.as_ref() == key.as_str()
+                } else {
+                    link.url.starts_with(key.as_str())
+                }
+            })
+            .max_by_key(|(_, (exact, key))| (*exact, key.len()))
+    {
+        let mut chip = crate::MarkdownNode::new("herdr-link", ix)
+            .text(merged_text.clone())
+            .markdown(merged_text.clone());
+        if let (Some(first), Some(last)) = (
+            children.first().and_then(Node::position),
+            children.last().and_then(Node::position),
+        ) {
+            chip.set_span(Some(Span {
+                start: cx.offset + first.start.offset,
+                end: cx.offset + last.end.offset,
+            }));
+        }
+        paragraph.push(InlineNode::custom(chip).marks(vec![(0..merged_text.len(), mark)]));
+        return text;
+    }
     push_merged(
         paragraph,
         merged_text,

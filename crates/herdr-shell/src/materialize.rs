@@ -318,6 +318,11 @@ struct Behavior {
     raw_html: Option<bool>,
     rich_text_style: Option<Box<[Bridged]>>,
     on_link_click: Option<CallbackId>,
+    link_menu: Option<CallbackId>,
+    reveal_handler: Option<CallbackId>,
+    reveal_offsets: Option<std::ops::Range<usize>>,
+    image_limit: Option<(f32, f32)>,
+    chips: Vec<Vec<Bridged>>,
     /// HERDR: `on_selection_change(handler)` on a TextView.
     on_selection_change: Option<CallbackId>,
     on_task_toggle: Option<CallbackId>,
@@ -1460,6 +1465,44 @@ fn materialize_text_view(
                 ("marker_range".into(), source_range_value(&source, event.marker_range())),
             ]), window, cx);
         });
+    }
+    if let Some((w, h)) = behavior.image_limit {
+        view = view.image_max_size(gpui::px(w), gpui::px(h));
+    }
+    if !behavior.chips.is_empty() {
+        view = text_view::decorate(view, behavior.chips);
+    }
+    if let Some(callback) = behavior.link_menu {
+        let route =
+            crate::script_callback::ScriptCallbackRoute::new(Rc::downgrade(runtime), callback);
+        view = view.on_link_context_menu(move |url, pos, window, cx| {
+            use crate::HostValue::{Number, Object, Str};
+            route.emit(
+                Object(vec![
+                    ("url".into(), Str(url.to_string())),
+                    (
+                        "position".into(),
+                        Object(vec![
+                            ("x".into(), Number(f32::from(pos.x) as f64)),
+                            ("y".into(), Number(f32::from(pos.y) as f64)),
+                        ]),
+                    ),
+                ]),
+                window,
+                cx,
+            );
+        });
+    }
+    if let Some(callback) = behavior.reveal_handler
+        && let Some(range) = behavior
+            .reveal_offsets
+            .and_then(|r| utf16_range_to_bytes(&source_text, r))
+    {
+        let route =
+            crate::script_callback::ScriptCallbackRoute::new(Rc::downgrade(runtime), callback);
+        view = view
+            .reveal_source_range(range)
+            .on_reveal(move |line, window, cx| route.emit(text_bounds_value(line), window, cx));
     }
     if let Some(callback) = behavior.on_selection_change {
         let route = crate::script_callback::ScriptCallbackRoute::new(
@@ -3422,6 +3465,8 @@ pub(in crate::materialize) fn resolve_ops(
             }
             SpecOp::Callback(name, id) => match *name {
                 "on_click" => behavior.on_click = Some(*id),
+                "on_link_context_menu" => behavior.link_menu = Some(*id),
+                "reveal_range" => behavior.reveal_handler = Some(*id),
                 "on_link_click" => behavior.on_link_click = Some(*id),
                 "on_task_toggle" => behavior.on_task_toggle = Some(*id),
                 "on_selection_change" => behavior.on_selection_change = Some(*id),
@@ -4082,6 +4127,17 @@ fn apply_behavior(behavior: &mut Behavior, name: &str, args: &[Bridged]) {
         }
         "disabled" => behavior.disabled = flag.unwrap_or(true),
         "selectable" => behavior.selectable = Some(flag.unwrap_or(true)),
+        "image_max_size" => {
+            if let [Bridged::Number(w), Bridged::Number(h)] = &args[..] {
+                behavior.image_limit = Some((*w as f32, *h as f32));
+            }
+        }
+        "reveal_offsets" => {
+            if let [Bridged::Number(a), Bridged::Number(b)] = &args[..] {
+                behavior.reveal_offsets = Some(*a as usize..*b as usize);
+            }
+        }
+        "link_chip" => behavior.chips.push(args.to_vec()),
         "highlight_range" => match (args.first(), args.get(1), args.get(2)) {
             (Some(Bridged::Number(start)), Some(Bridged::Number(end)), Some(color))
                 if *start >= 0.0 && start <= end =>
@@ -4645,6 +4701,16 @@ fn source_range_value(source: &str, range: std::ops::Range<usize>) -> crate::Hos
 }
 
 /// HERDR: what `on_selection_change` hands a script.
+fn text_bounds_value(b: Bounds<Pixels>) -> crate::HostValue {
+    use crate::HostValue::{Number, Object};
+    Object(vec![
+        ("x".into(), Number(f32::from(b.origin.x) as f64)),
+        ("y".into(), Number(f32::from(b.origin.y) as f64)),
+        ("width".into(), Number(f32::from(b.size.width) as f64)),
+        ("height".into(), Number(f32::from(b.size.height) as f64)),
+    ])
+}
+
 fn selection_value(source: &str, selection: &TextViewSelection) -> crate::HostValue {
     use crate::HostValue::{Number, Object, Str};
     let mut fields = vec![("text".to_string(), Str(selection.text.clone()))];
@@ -4660,14 +4726,7 @@ fn selection_value(source: &str, selection: &TextViewSelection) -> crate::HostVa
             ]),
         ));
     }
-    let rect = |b: Bounds<Pixels>| {
-        Object(vec![
-            ("x".into(), Number(f32::from(b.origin.x) as f64)),
-            ("y".into(), Number(f32::from(b.origin.y) as f64)),
-            ("width".into(), Number(f32::from(b.size.width) as f64)),
-            ("height".into(), Number(f32::from(b.size.height) as f64)),
-        ])
-    };
+    let rect = text_bounds_value;
     if let Some(bounds) = selection.bounds {
         fields.push(("bounds".into(), rect(bounds)));
     }

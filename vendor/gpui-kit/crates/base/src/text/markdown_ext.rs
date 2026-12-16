@@ -247,6 +247,10 @@ impl PartialEq for MarkdownNode {
 /// Registry for custom Markdown parsing and rendering.
 #[derive(Clone, Default)]
 pub struct MarkdownExtensions {
+    pub(crate) image_limit: Option<gpui::Size<gpui::Pixels>>,
+    pub(crate) chips: Vec<(bool, String)>,
+    pub(crate) chip_renderer:
+        Option<Arc<dyn Fn(usize, SharedString) -> InlineElement + Send + Sync>>,
     enable_mdx: bool,
     enable_frontmatter: bool,
     disable_raw_html: bool,
@@ -426,7 +430,8 @@ impl MarkdownExtensions {
     /// Their globally unique revisions differ, but the parser shape remains
     /// stable; render handles may be refreshed without reparsing the document.
     pub(crate) fn has_same_parser_configuration(&self, other: &Self) -> bool {
-        self.parser_revision == other.parser_revision
+        self.chips == other.chips
+            && self.parser_revision == other.parser_revision
             && self.enable_mdx == other.enable_mdx
             && self.enable_frontmatter == other.enable_frontmatter
             && self.disable_raw_html == other.disable_raw_html
@@ -551,6 +556,12 @@ impl MarkdownExtensions {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<InlineElement> {
+        if node.name() == "herdr-link"
+            && let Some(ix) = node.data::<usize>()
+            && let Some(render) = &self.chip_renderer
+        {
+            return Some(render(*ix, node.shared_text()));
+        }
         self.inline_renderers
             .get(node.name())
             .and_then(|render| render(node, context, window, cx))

@@ -15,7 +15,7 @@ use gpui::{
 };
 
 use super::state::ParagraphRows;
-use crate::text::text_view::{LinkClickHandlerFn, linked_image};
+use crate::text::text_view::{LinkHandlers, linked_image};
 
 use super::{
     inline::{Inline, InlineHighlight, InlineState, code_insets, text_runs, text_size_ranges},
@@ -30,7 +30,8 @@ pub(super) const INLINE_CODE_PADDING: f32 = 4.;
 pub(super) struct InlineFlow {
     id: ElementId,
     items: Vec<InlineFlowItem>,
-    link_click_handler: Option<Arc<LinkClickHandlerFn>>,
+    limit: Option<Size<Pixels>>,
+    link_click_handler: Option<Arc<LinkHandlers>>,
     /// The block editor leaf this flow renders (design D3): its fragments
     /// and atoms are reported to the editor sink as pieces.
     editor_key: Option<u64>,
@@ -323,16 +324,21 @@ impl InlineFlow {
     pub(super) fn new(
         id: impl Into<ElementId>,
         items: Vec<InlineFlowItem>,
-        link_click_handler: Option<Arc<LinkClickHandlerFn>>,
+        link_click_handler: Option<Arc<LinkHandlers>>,
     ) -> Self {
         Self {
             id: id.into(),
             items,
+            limit: None,
             link_click_handler,
             editor_key: None,
         }
     }
 
+    pub(super) fn image_limit(mut self, limit: Option<Size<Pixels>>) -> Self {
+        self.limit = limit;
+        self
+    }
     pub(super) fn editor_key(mut self, key: Option<u64>) -> Self {
         if let Some(key) = key {
             self.id = ("editor-leaf", key).into();
@@ -347,7 +353,7 @@ impl InlineFlow {
         link: &Option<LinkMark>,
         _title: &str,
         size: Size<Pixels>,
-        link_click_handler: Option<Arc<LinkClickHandlerFn>>,
+        link_click_handler: Option<Arc<LinkHandlers>>,
     ) -> AnyElement {
         img(source.clone())
             .id(ix)
@@ -394,7 +400,7 @@ impl Element for InlineFlow {
             rem_size: window.rem_size(),
             line_height: window.line_height(),
         };
-        let image_sizes = measure_items
+        let mut image_sizes = measure_items
             .iter()
             .enumerate()
             .map(|(ix, item)| match item {
@@ -415,6 +421,15 @@ impl Element for InlineFlow {
                 MeasureItem::Text { .. } | MeasureItem::Object { .. } => None,
             })
             .collect::<Vec<_>>();
+        if let Some(limit) = self.limit {
+            for size in image_sizes.iter_mut().flatten() {
+                let scale = (limit.width / size.width)
+                    .min(limit.height / size.height)
+                    .min(1.);
+                size.width *= scale;
+                size.height *= scale;
+            }
+        }
         let objects = prepare_objects(&measure_items, &typography.text_style, window, cx);
         frame_state.borrow_mut().set_key(FlowLayoutKey {
             items: measure_items,

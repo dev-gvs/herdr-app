@@ -152,11 +152,15 @@ impl Asset for DocumentImage {
         let capabilities = owner
             .upgrade()
             .map(|images| images.read(cx).policy.capabilities().clone());
+        let assets = cx.asset_source().clone();
         let client = cx.http_client();
         let renderer = cx.svg_renderer();
         let timeout = cx.background_executor().timer(IMAGE_TIMEOUT);
         async move {
             let capabilities = capabilities.ok_or_else(denied_image)?;
+            if local_path(uri.as_ref()) {
+                return local_image(assets.as_ref(), uri.as_ref(), renderer);
+            }
             let url = image_url(&capabilities, uri.as_ref())?;
             smol::future::race(
                 async move {
@@ -175,9 +179,72 @@ impl Asset for DocumentImage {
     }
 }
 
+fn local_image(assets: &dyn gpui::AssetSource, path: &str, renderer: SvgRenderer) -> ImageResult {
+    let bytes = assets.load(path).ok().flatten()
+        .filter(|data| data.len() as u64 <= MAX_IMAGE_BYTES)
+        .ok_or_else(denied_image)?;
+    decode_image(bytes.into_owned(), renderer)
+}
+
+fn local_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains([':', '\\', '\0'])
+        && !path.split('/').any(|part| part == "..")
+}
+
+pub(super) fn decorate(view: TextView, chips: Vec<Vec<super::Bridged>>) -> TextView {
+    use gpui::{ParentElement, Styled, div, px};
+    let matches = chips
+        .iter()
+        .map(|args| {
+            let exact = args[0].as_str().ok();
+            (
+                exact.is_some(),
+                exact
+                    .unwrap_or_else(|| args[1].as_str().unwrap_or_default())
+                    .to_owned(),
+            )
+        })
+        .collect();
+    view.link_chips(matches, move |ix, label| {
+        let args = &chips[ix];
+        let mut pill = div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .rounded(px(args[7].as_f32().unwrap_or_default()))
+            .px(px(args[8].as_f32().unwrap_or_default()));
+        if let Ok(color) = args[4].as_color() {
+            pill = pill.bg(color);
+        }
+        if let Ok(color) = args[5].as_color() {
+            pill = pill.border_1().border_color(color);
+        }
+        if let Ok(color) = args[6].as_color() {
+            pill = pill.text_color(color);
+        }
+        if let Ok(path) = args[2].as_str()
+            && local_path(path)
+        {
+            let key = crate::AppAssets::cache_key(path);
+            if path.ends_with(".svg")
+                && let Ok(color) = args[3].as_color()
+            {
+                pill = pill.child(gpui::svg().path(key).size(px(14.)).text_color(color));
+            } else {
+                pill = pill.child(
+                    gpui::img(ImageSource::Resource(gpui::Resource::Embedded(key))).size(px(14.)),
+                );
+            }
+        }
+        gpui_base::InlineElement::new(pill.child(label))
+    })
+}
+
 fn denied_image() -> ImageCacheError {
     ImageCacheError::Asset(
-        "TextView images require an absolute HTTP(S) URL and a capabilities.network GET grant"
+        "Expected a local image under 8 MiB or an HTTP(S) URL with a network GET grant"
             .into(),
     )
 }

@@ -20823,6 +20823,10 @@ declare module "gpui-base" {
     max_lines(n: number): this;
     on_task_toggle(handler: (event: { checked: boolean; item_range: InputRange; marker_range: InputRange }, cx: Context) => void): this;
     /** Overrides TextView's default URL opening and reports the resolved URL. */
+    on_link_context_menu(handler: (url: string, position: Point, cx: Context) => void): this;
+    image_max_size(maxWidth: number, maxHeight?: number): this;
+    link_chip(match: { url?: string; prefix?: string; icon?: string; icon_color?: string; bg?: string; border?: string; color?: string; radius?: number; px?: number }): this;
+    reveal_range(start: number, end: number, handler: (bounds: ElementBounds, cx: Context) => void): this;
     on_link_click(handler: (url: string, cx: Context) => void): this;
     /**
      * HERDR: called when a selection settles (the pointer is released, a

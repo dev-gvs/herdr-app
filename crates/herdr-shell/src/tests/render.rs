@@ -231,6 +231,11 @@ export default class RichText extends View {
       .max_lines(3)
       .on_task_toggle((_event, _cx) => {})
       .scrollable(false)
+      .image_max_size(480)
+      .link_chip({prefix:"https://",bg:'#ffffff'})
+      .link_chip({url:"https://example.com",icon:"mods/icon.svg"})
+      .reveal_range(0, 1, () => {})
+      .on_link_context_menu(() => {})
       .on_link_click((_url, _cx) => {});
   }
 }
@@ -250,6 +255,9 @@ export default class RichText extends View {
     assert!(tree.contains(":max_lines"), "{tree}");
     assert!(tree.contains(":on_task_toggle(fn)"), "{tree}");
     assert!(tree.contains(":text_style"), "{tree}");
+    assert!(tree.contains(":on_link_context_menu(fn)"));
+    assert!(tree.contains(":reveal_range(fn)"));
+    assert_eq!(tree.matches(":link_chip").count(), 2);
     assert!(tree.contains(":on_link_click(fn)"), "{tree}");
 }
 
@@ -302,6 +310,49 @@ export default class Tasks extends View {
     context.update(|window, cx| window.draw(cx).clear(cx));
     let tree = context.update(|_, cx| view.read(cx).snapshot().expect("snapshot").debug_tree());
     assert!(tree.contains("true,0,8,2,5"), "{tree}");
+}
+
+#[gpui::test]
+fn text_view_link_menu_receives_position(cx: &mut TestAppContext) {
+    for decoration in ["", ".link_chip({prefix:'herdr-file://'})"] {
+        let source = format!(
+            r#"
+import {{ View }} from "gpui-kit";
+import {{ TextView }} from "gpui-base";
+export default class RichText extends View {{
+  render() {{
+    if (this.result) return this.result;
+    return TextView.markdown("link", "[example](herdr-file://docs)"){decoration}
+      .on_link_click(() => {{ this.result = "activated"; }})
+      .on_link_context_menu((url, pos, cx) => {{
+        this.result = url + ":" + pos.x + "," + pos.y;
+        cx.notify();
+      }});
+  }}
+}}
+"#
+        );
+        let mut app = cx.new_app();
+        let (view, mut context) = mount_text_view_link(&mut app, &source);
+        context.simulate_mouse_down(
+            point(px(10.), px(10.)),
+            gpui::MouseButton::Right,
+            Modifiers::default(),
+        );
+        context.simulate_mouse_up(
+            point(px(10.), px(10.)),
+            gpui::MouseButton::Right,
+            Modifiers::default(),
+        );
+        context.run_until_parked();
+        context.update(|window, cx| window.draw(cx).clear(cx));
+        let tree = context.update(|_, cx| view.read(cx).snapshot().unwrap().debug_tree());
+        assert!(
+            tree.contains("herdr-file://docs:10,10"),
+            "{decoration} {tree}"
+        );
+        app.quit();
+    }
 }
 
 #[gpui::test]

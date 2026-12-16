@@ -35,7 +35,7 @@ use crate::{
     text::range_highlight::RevealAt,
     text::selection::word_range_at,
     text::state::LineSpan,
-    text::text_view::{LinkClickHandlerFn, handle_link_click},
+    text::text_view::{LinkHandlers, handle_link_click},
     text_selection::text_rows_extent,
 };
 
@@ -389,7 +389,7 @@ pub(super) struct Inline {
     range_backgrounds: Vec<(Range<usize>, Hsla)>,
     /// The start of a pending reveal, when it is in this text.
     reveal: Option<RevealAt>,
-    link_click_handler: Option<Arc<LinkClickHandlerFn>>,
+    link_click_handler: Option<Arc<LinkHandlers>>,
     link_tooltip: bool,
     /// What this frame's layout was shaped with, to hand the shaped text to
     /// the next frame (see [`RetainedLayout`]).
@@ -759,7 +759,7 @@ impl Inline {
         state: Arc<Mutex<InlineState>>,
         links: Vec<(Range<usize>, LinkMark)>,
         highlights: Vec<(Range<usize>, InlineHighlight)>,
-        link_click_handler: Option<Arc<LinkClickHandlerFn>>,
+        link_click_handler: Option<Arc<LinkHandlers>>,
     ) -> Self {
         let text = state
             .lock()
@@ -1549,6 +1549,26 @@ impl Element for Inline {
             });
         }
 
+        if let Some(menu) = self
+            .link_click_handler
+            .as_ref()
+            .and_then(|h| h.menu.clone())
+        {
+            let links = self.links.clone();
+            let layout = text_layout.clone();
+            let hitbox = hitbox.clone();
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                if phase.bubble()
+                    && event.button == MouseButton::Right
+                    && hitbox.is_hovered(window)
+                    && let Some(link) = Self::link_for_position(&layout, &links, event.position)
+                {
+                    cx.stop_propagation();
+                    menu(&link.url, event.position, window, cx);
+                }
+            });
+        }
+
         if !is_selection {
             // click to open link
             window.on_mouse_event({
@@ -1557,7 +1577,6 @@ impl Element for Inline {
                 let hitbox = hitbox.clone();
                 let text_view_state = GlobalState::global(cx).text_view_state();
                 let link_click_handler = self.link_click_handler.clone();
-
                 move |event: &MouseUpEvent, phase, window, cx| {
                     if !phase.bubble() || !hitbox.is_hovered(window) {
                         return;
@@ -1572,8 +1591,15 @@ impl Element for Inline {
                     if let Some(link) =
                         Self::link_for_position(&text_layout, &links, event.position)
                     {
-                        TextSelection::end(window, cx);
                         cx.stop_propagation();
+                        if event.button == MouseButton::Right
+                            && link_click_handler
+                                .as_ref()
+                                .is_some_and(|h| h.menu.is_some())
+                        {
+                            return;
+                        }
+                        TextSelection::end(window, cx);
                         let click = ClickEvent::Mouse(MouseClickEvent {
                             down: MouseDownEvent {
                                 button: event.button,

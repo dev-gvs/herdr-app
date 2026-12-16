@@ -1386,6 +1386,13 @@ for rich text styling and `.max_lines(3)` for a preview.
 With `.on_task_toggle((event, cx) => …)`, update the Markdown at
 `event.marker_range` using `event.checked`. Both ranges use UTF-16 offsets.
 `.raw_html(false)` shows embedded HTML tags and blocks as literal text.
+Markdown images can use app-home paths like `data/chat/photo.png`.
+`.image_max_size(480)` fits images inside a 480-pixel square.
+`.link_chip({prefix: "herdr-file://", icon: "mods/chat/file.svg"})` styles
+Markdown links. Exact `url` matches take precedence.
+Use `.on_link_context_menu((url, position, cx) => …)` for links and linked images.
+`.reveal_range(start, end, (bounds, cx) => …)` reports the first rendered
+line in window pixels when its bounds or Markdown source offsets change.
 Markdown autolinks stay clickable. With
 `.selectable(true)`, `.on_selection_change((s, cx) => …)` gets a settled
 selection or `null` when it clears. `s.text` matches what copying the selected
