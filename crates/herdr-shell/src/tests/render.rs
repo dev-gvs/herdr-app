@@ -219,9 +219,17 @@ import { View } from "gpui-kit";
 import { TextView } from "gpui-base";
 export default class RichText extends View {
   render() {
+    for (const n of [0, -1, 1.5, Infinity, "2"]) {
+      try { TextView.markdown("invalid", "").max_lines(n); }
+      catch (e) { if (e instanceof TypeError) continue; }
+      throw new Error("accepted invalid line limit");
+    }
     return TextView.html("message", "<p>Hello <strong>world</strong></p>")
       .selectable(true)
-      .text_style({ paragraph_gap: 7, link_underline: false, inline_code: { px: 4, radius: 3 } })
+      .text_style({ paragraph_gap: 7, link_underline: false, inline_code: { px: 4, radius: 3, py: 2, font_size: 12 },
+        headings: { 2: { size: 18 } }, table: { scroll_x: true, outer_border: false } })
+      .max_lines(3)
+      .on_task_toggle((_event, _cx) => {})
       .scrollable(false)
       .on_link_click((_url, _cx) => {});
   }
@@ -239,6 +247,8 @@ export default class RichText extends View {
     assert!(tree.contains("TextView html \"message\""), "{tree}");
     assert!(tree.contains("<strong>world</strong>"), "{tree}");
     assert!(tree.contains(":selectable"), "{tree}");
+    assert!(tree.contains(":max_lines"), "{tree}");
+    assert!(tree.contains(":on_task_toggle(fn)"), "{tree}");
     assert!(tree.contains(":text_style"), "{tree}");
     assert!(tree.contains(":on_link_click(fn)"), "{tree}");
 }
@@ -268,6 +278,30 @@ fn mount_text_view_link(
         .expect("root")
         .read_with(&context, |root, _| root.0.clone());
     (view, context)
+}
+
+#[gpui::test]
+fn text_view_task_toggle_reports_source_ranges(cx: &mut TestAppContext) {
+    let (view, mut context) = mount_text_view_link(cx, r#"
+import { View } from "gpui-kit";
+import { TextView } from "gpui-base";
+export default class Tasks extends View {
+  render() {
+    if (this.result) return this.result;
+    return TextView.markdown("tasks", "- [ ] 😀").max_lines(2)
+      .text_style({ headings: { 1: { size: 24 } }, table: { scroll_x: true } })
+      .on_task_toggle(({checked, item_range: item, marker_range: marker}, cx) => {
+        this.result = [checked, item.start, item.end, marker.start, marker.end].join(",");
+        cx.notify();
+      });
+  }
+}
+"#);
+    context.simulate_click(point(px(10.), px(10.)), Modifiers::default());
+    context.run_until_parked();
+    context.update(|window, cx| window.draw(cx).clear(cx));
+    let tree = context.update(|_, cx| view.read(cx).snapshot().expect("snapshot").debug_tree());
+    assert!(tree.contains("true,0,8,2,5"), "{tree}");
 }
 
 #[gpui::test]

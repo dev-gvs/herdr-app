@@ -3592,13 +3592,16 @@ struct TableColumn {
 
 /// Horizontal padding of a table cell: `px_3` unless `style.table_cell`
 /// sets it.
-fn table_cell_padding_x(style: &TextViewStyle, rem_size: Pixels) -> f32 {
+fn table_cell_padding_x(style: &TextViewStyle, rem_size: Pixels, first: bool, last: bool) -> f32 {
     let padding = &style.table_cell().padding;
     let side = |length: Option<DefiniteLength>| match length {
         Some(DefiniteLength::Absolute(length)) => f32::from(length.to_pixels(rem_size)),
         _ => CELL_PAD_PX / 2.,
     };
-    side(padding.left) + side(padding.right)
+    let flush = style.table_flush_outer_padding;
+    let left = if flush && first { 0. } else { side(padding.left) };
+    let right = if flush && last { 0. } else { side(padding.right) };
+    left + right
 }
 
 const CELL_PAD_PX: f32 = 24.0; // px_3 horizontal padding
@@ -4277,8 +4280,6 @@ impl BlockNode {
         let nowrap = style.table_cell().text.white_space == Some(WhiteSpace::Nowrap);
         let rem_size = window.rem_size();
         let wrap_min_px = f32::from(rems(4.).to_pixels(rem_size));
-        // Widths were measured with the default cell padding.
-        let padding_delta = table_cell_padding_x(style, rem_size) - CELL_PAD_PX;
         // Lengths are rounded to device pixels for layout. Round the content
         // widths up, or a column can lose the fraction of a pixel that keeps
         // its text on one line.
@@ -4288,7 +4289,13 @@ impl BlockNode {
             .iter()
             .enumerate()
             .map(|(ix, &w)| {
-                let w = w + padding_delta;
+                let last = ix + 1 == col_count;
+                let padding = table_cell_padding_x(style, rem_size, ix == 0, last);
+                // Cached measurements include the default padding and divider.
+                let measured_border = if last { 0. } else { CELL_BORDER_PX };
+                let divider = if style.table_vertical_borders { measured_border } else { 0. };
+                let w = (w - CELL_PAD_PX - measured_border + padding)
+                    .min(style.table_cell_max_width.map_or(f32::INFINITY, f32::from)) + divider;
                 let floor = if scroll && nowrap {
                     w
                 } else if scroll {
@@ -4297,11 +4304,6 @@ impl BlockNode {
                         .min(w)
                 } else {
                     w.min(wrap_min_px)
-                };
-                let divider = if ix + 1 < col_count {
-                    CELL_BORDER_PX
-                } else {
-                    0.
                 };
                 let max = device_ceil(w - divider);
                 TableColumn {
@@ -4318,9 +4320,9 @@ impl BlockNode {
             .bg(style
                 .table_background()
                 .unwrap_or(cx.theme().tokens.colors.surface))
-            .border_1()
-            .border_color(style.border())
-            .refine_style(style.table());
+            .border_color(style.border());
+        let frame = if style.table_outer_border { frame.border_1() } else { frame };
+        let frame = frame.refine_style(style.table());
         let body = if scroll {
             let scroll_handle = window
                 .use_keyed_state(
@@ -4334,7 +4336,7 @@ impl BlockNode {
                 .iter()
                 .map(|column| column.min + column.divider)
                 .sum::<f32>()
-                + TABLE_BORDER_PX;
+                + if style.table_outer_border { TABLE_BORDER_PX } else { 0. };
             // Scroll viewport owns the visible frame, including any
             // caller-provided radius. Keeping the border here makes the
             // rounded frame stable while the wider row track moves below it.
@@ -4506,15 +4508,17 @@ impl BlockNode {
                             .px_3()
                             .py(px(7.))
                             .refine_style(&style.table_cell())
+                            .when(style.table_flush_outer_padding && ix == 0, |cell| cell.pl(px(0.)))
+                            .when(style.table_flush_outer_padding && is_last_col, |cell| cell.pr(px(0.)))
                             .children(content)
                             .into_any_element(),
                     )
                     .into_any_element(),
                 );
-                if trail > 0. || !is_last_col {
+                if trail > 0. || column.divider > 0. {
                     cells.push(
                         slack(trail)
-                            .when(!is_last_col, |this| this.border_r_1())
+                            .when(column.divider > 0., |this| this.border_r_1())
                             .into_any_element(),
                     );
                 }
@@ -4526,7 +4530,7 @@ impl BlockNode {
                     .id(("row", row_ix))
                     .w_full()
                     .when(row_ix < row_count - 1, |this| this.border_b_1())
-                    .border_color(style.border())
+                    .border_color(style.table_row_border_color.unwrap_or(style.border()))
                     .flex()
                     .flex_row()
                     // The first row is the header, as everywhere else that
@@ -4651,7 +4655,9 @@ impl BlockNode {
             BlockNode::Blockquote { children, .. } => gapped(
                 div()
                     .w_full()
-                    .text_color(node_cx.style.muted_foreground())
+                    .when(!node_cx.style.blockquote_inherit_color, |quote| {
+                        quote.text_color(node_cx.style.muted_foreground())
+                    })
                     .border_l_2()
                     .border_color(node_cx.style.border())
                     .pl(body_font_size(node_cx, window) * 0.9)
@@ -7255,4 +7261,22 @@ mod tests {
 
         assert_ne!(first, second);
     }
+}
+
+#[test]
+fn table_style_modes() {
+    let base = TextViewStyle::default();
+    assert!(base.table_outer_border && base.table_vertical_borders);
+    assert_eq!(table_cell_padding_x(&base, px(16.), true, true), CELL_PAD_PX);
+    let mut table = StyleRefinement::default();
+    table.overflow.x = Some(Overflow::Scroll);
+    let flat = base.clone().with_table(table)
+        .with_table_outer_border(false)
+        .with_table_vertical_borders(false)
+        .with_table_flush_outer_padding(true)
+        .with_table_cell_max_width(px(384.));
+    assert!(!flat.table_outer_border && !flat.table_vertical_borders);
+    assert_eq!(flat.table().overflow.x, Some(Overflow::Scroll));
+    assert_eq!(table_cell_padding_x(&flat, px(16.), true, true), 0.);
+    assert_eq!(table_cell_padding_x(&flat, px(16.), false, true), 12.);
 }

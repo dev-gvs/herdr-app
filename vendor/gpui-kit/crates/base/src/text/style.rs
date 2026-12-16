@@ -29,6 +29,12 @@ pub struct TextViewStyle {
     pub(super) link_underline: LinkUnderline,
     heading: Arc<dyn Fn(u8) -> StyleRefinement + Send + Sync + 'static>,
     code_block: StyleRefinement,
+    pub(super) table_vertical_borders: bool,
+    pub(super) table_outer_border: bool,
+    pub(super) table_flush_outer_padding: bool,
+    pub(super) table_cell_max_width: Option<gpui::Pixels>,
+    pub(super) table_row_border_color: Option<Hsla>,
+    pub(super) blockquote_inherit_color: bool,
     table: StyleRefinement,
     table_head: StyleRefinement,
     table_cell: StyleRefinement,
@@ -62,6 +68,12 @@ impl PartialEq for TextViewStyle {
             && (Arc::ptr_eq(&self.heading, &other.heading)
                 || (1..=6).all(|level| (self.heading)(level) == (other.heading)(level)))
             && self.code_block == other.code_block
+            && self.table_vertical_borders == other.table_vertical_borders
+            && self.table_outer_border == other.table_outer_border
+            && self.table_flush_outer_padding == other.table_flush_outer_padding
+            && self.table_cell_max_width == other.table_cell_max_width
+            && self.table_row_border_color == other.table_row_border_color
+            && self.blockquote_inherit_color == other.blockquote_inherit_color
             && self.table == other.table
             && self.table_head == other.table_head
             && self.table_cell == other.table_cell
@@ -117,6 +129,12 @@ impl TextViewStyle {
             link_underline: LinkUnderline::Always,
             heading: Arc::new(|_| StyleRefinement::default()),
             code_block: StyleRefinement::default(),
+            table_vertical_borders: true,
+            table_outer_border: true,
+            table_flush_outer_padding: false,
+            table_cell_max_width: None,
+            table_row_border_color: None,
+            blockquote_inherit_color: false,
             table: StyleRefinement::default(),
             table_head: StyleRefinement::default(),
             table_cell: StyleRefinement::default(),
@@ -247,6 +265,36 @@ impl TextViewStyle {
     /// defaults, and explicit refinements also take precedence on inverted surfaces.
     pub fn with_blockquote_style(mut self, style: StyleRefinement) -> Self {
         self.blockquote_style = style;
+        self
+    }
+
+    pub fn with_table_vertical_borders(mut self, value: bool) -> Self {
+        self.table_vertical_borders = value;
+        self
+    }
+
+    pub fn with_table_outer_border(mut self, value: bool) -> Self {
+        self.table_outer_border = value;
+        self
+    }
+
+    pub fn with_table_flush_outer_padding(mut self, value: bool) -> Self {
+        self.table_flush_outer_padding = value;
+        self
+    }
+
+    pub fn with_table_cell_max_width(mut self, value: gpui::Pixels) -> Self {
+        self.table_cell_max_width = Some(value);
+        self
+    }
+
+    pub fn with_table_row_border_color(mut self, value: Hsla) -> Self {
+        self.table_row_border_color = Some(value);
+        self
+    }
+
+    pub fn with_blockquote_inherit_color(mut self, value: bool) -> Self {
+        self.blockquote_inherit_color = value;
         self
     }
 

@@ -1381,6 +1381,10 @@ them. Text states (`InputState`, `TextareaState`, `EditorState`) take the
 keyboard with `focus()` and give it back with `blur()`. Herdr then hands the
 keyboard to the dialog or pane, and the field stays usable. `release()` frees
 the state. Text: `TextView.markdown(id, text)` renders Markdown.
+Use `.text_style({ headings: { 1: { size: 22 } }, table: { scroll_x: true } })`
+for rich text styling and `.max_lines(3)` for a preview.
+With `.on_task_toggle((event, cx) => …)`, update the Markdown at
+`event.marker_range` using `event.checked`. Both ranges use UTF-16 offsets.
 `.raw_html(false)` shows embedded HTML tags and blocks as literal text.
 Markdown autolinks stay clickable. With
 `.selectable(true)`, `.on_selection_change((s, cx) => …)` gets a settled

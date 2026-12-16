@@ -320,6 +320,8 @@ struct Behavior {
     on_link_click: Option<CallbackId>,
     /// HERDR: `on_selection_change(handler)` on a TextView.
     on_selection_change: Option<CallbackId>,
+    on_task_toggle: Option<CallbackId>,
+    max_lines: Option<usize>,
     /// HERDR: `highlight_range(start, end, color)` on a TextView, in UTF-16
     /// offsets of its Markdown source.
     text_highlights: Vec<(usize, usize, gpui::Hsla)>,
@@ -1221,7 +1223,40 @@ fn materialize_module_component(
 }
 
 fn rich_text_style(mut style: TextViewStyle, args: Option<&[Bridged]>) -> TextViewStyle {
-    let Some([gap, link, underline, bg, color, border, radius, padding]) = args else {
+    let Some(
+        [
+            gap,
+            link,
+            underline,
+            bg,
+            color,
+            border,
+            radius,
+            padding,
+            py,
+            font_size,
+            rule,
+            quote_border,
+            width,
+            pl,
+            quote_color,
+            quote_bg,
+            marker,
+            scroll,
+            outer,
+            vertical,
+            row_border,
+            header_bg,
+            header_color,
+            cell_px,
+            cell_py,
+            cap,
+            flush,
+            hover,
+            headings @ ..,
+        ],
+    ) = args
+    else {
         return style;
     };
     if let Ok(gap) = gap.as_f32() {
@@ -1252,7 +1287,128 @@ fn rich_text_style(mut style: TextViewStyle, args: Option<&[Bridged]>) -> TextVi
     if let Ok(padding) = padding.as_f32() {
         code = code.px(gpui::px(padding));
     }
-    style.with_inline_code_style(code)
+    use gpui::px;
+    if let Ok(v) = py.as_f32() {
+        code = code.py(px(v));
+    }
+    if let Ok(v) = font_size.as_f32() {
+        code = code.text_size(px(v));
+    }
+    if let Ok(v) = rule.as_color() {
+        style = style.with_border(v);
+    }
+    let mut quote = StyleRefinement::default();
+    if let Ok(v) = quote_border.as_color() {
+        quote = quote.border_color(v);
+    }
+    if let Ok(v) = width.as_f32() {
+        quote.border_widths.left = Some(px(v).into());
+    }
+    if let Ok(v) = pl.as_f32() {
+        quote = quote.pl(px(v));
+    }
+    if matches!(quote_color, Bridged::Str(s) if s == "inherit") {
+        style = style.with_blockquote_inherit_color(true);
+    } else if let Ok(v) = quote_color.as_color() {
+        quote = quote.text_color(v);
+    } else if let Bridged::Str(s) = quote_color {
+        if let Some(channels) = s.strip_prefix("rgba(").and_then(|v| v.strip_suffix(')')) {
+            let mut values = channels.split(',').map(|v| v.trim().parse::<f32>().ok());
+            if let (Some(Some(r)), Some(Some(g)), Some(Some(b)), Some(Some(a)), None) = (
+                values.next(),
+                values.next(),
+                values.next(),
+                values.next(),
+                values.next(),
+            ) {
+                quote = quote.text_color(gpui::Rgba {
+                    r: r / 255.,
+                    g: g / 255.,
+                    b: b / 255.,
+                    a,
+                });
+            }
+        }
+    }
+    if let Ok(v) = quote_bg.as_color() {
+        quote = quote.bg(v);
+    }
+    if let Ok(v) = marker.as_color() {
+        style = style.with_list_style(StyleRefinement::default().text_color(v));
+    }
+    if matches!(scroll, Bridged::Bool(true)) {
+        let mut table = StyleRefinement::default();
+        table.overflow.x = Some(gpui::Overflow::Scroll);
+        style = style.with_table(table);
+    }
+    if let Bridged::Bool(v) = outer {
+        style = style.with_table_outer_border(*v);
+    }
+    if let Bridged::Bool(v) = vertical {
+        style = style.with_table_vertical_borders(*v);
+    }
+    if let Bridged::Bool(v) = flush {
+        style = style.with_table_flush_outer_padding(*v);
+    }
+    if let Ok(v) = row_border.as_color() {
+        style = style.with_table_row_border_color(v);
+    }
+    if let Ok(v) = hover.as_color() {
+        style = style.with_table_row_hover(v);
+    }
+    if let Ok(v) = cap.as_f32() {
+        style = style.with_table_cell_max_width(px(v));
+    }
+    let mut head = StyleRefinement::default();
+    if matches!(header_bg, Bridged::Str(s) if s == "transparent") {
+        head = head.bg(gpui::transparent_black());
+    } else if let Ok(v) = header_bg.as_color() {
+        head = head.bg(v);
+    }
+    if let Ok(v) = header_color.as_color() {
+        head = head.text_color(v);
+    }
+    let mut cell = StyleRefinement::default();
+    if let Ok(v) = cell_px.as_f32() {
+        cell = cell.px(px(v));
+    }
+    if let Ok(v) = cell_py.as_f32() {
+        cell = cell.py(px(v));
+    }
+    let mut levels = Vec::new();
+    for level in headings.chunks_exact(5) {
+        let [size, color, pt, pb, weight] = level else {
+            unreachable!()
+        };
+        let mut h = StyleRefinement::default();
+        if let Ok(v) = size.as_f32() {
+            h = h.text_size(px(v));
+        }
+        if let Ok(v) = color.as_color() {
+            h = h.text_color(v);
+        }
+        if let Ok(v) = pt.as_f32() {
+            h = h.pt(px(v));
+        }
+        if let Ok(v) = pb.as_f32() {
+            h = h.pb(px(v));
+        }
+        if let Ok(v) = weight.as_f32() {
+            h = h.font_weight(gpui::FontWeight(v));
+        }
+        levels.push(h);
+    }
+    style
+        .with_inline_code_style(code)
+        .with_blockquote_style(quote)
+        .with_table_head(head)
+        .with_table_cell(cell)
+        .with_heading(move |level| {
+            levels
+                .get(level.wrapping_sub(1) as usize)
+                .cloned()
+                .unwrap_or_default()
+        })
 }
 
 #[inline(never)]
@@ -1289,6 +1445,21 @@ fn materialize_text_view(
         if let Some(range) = utf16_range_to_bytes(&source_text, start..end) {
             view = view.highlight_source_range(range, color);
         }
+    }
+    if let Some(n) = behavior.max_lines {
+        view = view.max_lines(n);
+    }
+    if let Some(callback) = behavior.on_task_toggle {
+        let source = source_text.clone();
+        let route = crate::script_callback::ScriptCallbackRoute::new(Rc::downgrade(runtime), callback);
+        view = view.on_task_toggle(move |event, window, cx| {
+            use crate::HostValue::{Bool, Object};
+            route.emit(Object(vec![
+                ("checked".into(), Bool(event.checked())),
+                ("item_range".into(), source_range_value(&source, event.item_range())),
+                ("marker_range".into(), source_range_value(&source, event.marker_range())),
+            ]), window, cx);
+        });
     }
     if let Some(callback) = behavior.on_selection_change {
         let route = crate::script_callback::ScriptCallbackRoute::new(
@@ -3252,6 +3423,7 @@ pub(in crate::materialize) fn resolve_ops(
             SpecOp::Callback(name, id) => match *name {
                 "on_click" => behavior.on_click = Some(*id),
                 "on_link_click" => behavior.on_link_click = Some(*id),
+                "on_task_toggle" => behavior.on_task_toggle = Some(*id),
                 "on_selection_change" => behavior.on_selection_change = Some(*id),
                 "on_mouse_move" => behavior.on_mouse_move = Some(*id),
                 "on_window_mouse_move" => behavior.on_window_mouse_move = Some(*id),
@@ -3924,6 +4096,11 @@ fn apply_behavior(behavior: &mut Behavior, name: &str, args: &[Bridged]) {
             _ => tracing::warn!("highlight_range(start, end, color) ignored: bad offsets"),
         },
         "scrollable" => behavior.text_scrollable = Some(flag.unwrap_or(true)),
+        "max_lines" => {
+            if let [Bridged::Number(n)] = args {
+                behavior.max_lines = Some(*n as usize);
+            }
+        }
         "text_style" => behavior.rich_text_style = Some(args.to_vec().into_boxed_slice()),
         "raw_html" => behavior.raw_html = Some(flag.unwrap_or(true)),
         "selected" => behavior.selected = flag.unwrap_or(true),
@@ -4449,19 +4626,30 @@ fn utf16_range_to_bytes(text: &str, range: std::ops::Range<usize>) -> Option<std
     (units >= range.end).then(|| start.unwrap_or(text.len())..text.len())
 }
 
+#[test]
+fn task_marker_range_uses_utf16() {
+    use crate::HostValue::{Number, Object};
+    assert_eq!(
+        source_range_value("😀\n- [ ] task", 7..10),
+        Object(vec![("start".into(), Number(5.)), ("end".into(), Number(8.))])
+    );
+}
+
+fn source_range_value(source: &str, range: std::ops::Range<usize>) -> crate::HostValue {
+    use crate::HostValue::{Number, Object};
+    let utf16 = |byte: usize| Number(source.get(..byte).map_or(0, |s| s.encode_utf16().count()) as f64);
+    Object(vec![
+        ("start".into(), utf16(range.start)),
+        ("end".into(), utf16(range.end)),
+    ])
+}
+
 /// HERDR: what `on_selection_change` hands a script.
 fn selection_value(source: &str, selection: &TextViewSelection) -> crate::HostValue {
     use crate::HostValue::{Number, Object, Str};
-    let utf16 = |byte: usize| Number(source.get(..byte).map_or(0, |s| s.encode_utf16().count()) as f64);
     let mut fields = vec![("text".to_string(), Str(selection.text.clone()))];
     if let Some(range) = &selection.source_range {
-        fields.push((
-            "range".into(),
-            Object(vec![
-                ("start".into(), utf16(range.start)),
-                ("end".into(), utf16(range.end)),
-            ]),
-        ));
+        fields.push(("range".into(), source_range_value(source, range.clone())));
     }
     if let Some(position) = selection.position {
         fields.push((

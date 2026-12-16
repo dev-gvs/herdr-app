@@ -20808,8 +20808,20 @@ declare module "gpui-base" {
       paragraph_gap?: number;
       link?: string;
       link_underline?: boolean | "hover";
-      inline_code?: { bg?: string; color?: string; border?: string; radius?: number; px?: number };
+      inline_code?: { bg?: string; color?: string; border?: string; radius?: number; px?: number; py?: number; font_size?: number };
+      border?: string;
+      headings?: Record<number, { size?: number; color?: string; pt?: number; pb?: number; weight?: number }>;
+      blockquote?: { border_color?: string; border_width?: number; pl?: number; color?: string; bg?: string };
+      list_marker?: { color?: string };
+      table?: {
+        scroll_x?: boolean; outer_border?: boolean; vertical_borders?: boolean;
+        row_border_color?: string; header_bg?: string | "transparent"; header_color?: string;
+        cell_px?: number; cell_py?: number; cell_max_w?: number; flush_outer_padding?: boolean;
+        row_hover?: string;
+      };
     }): this;
+    max_lines(n: number): this;
+    on_task_toggle(handler: (event: { checked: boolean; item_range: InputRange; marker_range: InputRange }, cx: Context) => void): this;
     /** Overrides TextView's default URL opening and reports the resolved URL. */
     on_link_click(handler: (url: string, cx: Context) => void): this;
     /**

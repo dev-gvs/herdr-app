@@ -6787,9 +6787,21 @@ globalThis.__gpui = (() => {
     __apply(this.__id, "toggle_zoom", [dockTarget(group, api), groupNode(group, api)]);
     return this;
   };
-  methods.text_style = function ({paragraph_gap, link, link_underline, inline_code = {}}) {
+  methods.max_lines = function (n) {
+    if (!Number.isSafeInteger(n) || n < 1) throw new TypeError("max_lines expects a positive integer");
+    __apply(this.__id, "max_lines", [n]);
+    return this;
+  };
+  methods.text_style = function ({paragraph_gap, link, link_underline, inline_code = {},
+      border: rule, headings = {}, blockquote: quote = {}, list_marker = {}, table = {}}) {
+    const levels = Array.from({length: 6}, (_, i) => headings[i + 1] ?? {});
+    for (const flag of [table.scroll_x, table.outer_border, table.vertical_borders, table.flush_outer_padding]) {
+      if (flag != null && typeof flag !== "boolean") throw new TypeError("expected boolean table option");
+    }
     const {bg, color, border, radius, px} = inline_code;
-    for (const size of [paragraph_gap, radius, px]) {
+    for (const size of [paragraph_gap, radius, px, inline_code.py, inline_code.font_size,
+        quote.border_width, quote.pl, table.cell_px, table.cell_py, table.cell_max_w,
+        ...levels.flatMap(h => [h.size, h.pt, h.pb, h.weight])]) {
       if (size != null && (!Number.isFinite(size) || size < 0))
         throw new TypeError("text_style sizes must be nonnegative finite numbers");
     }
@@ -6797,7 +6809,12 @@ globalThis.__gpui = (() => {
       throw new TypeError("text_style link_underline must be boolean or hover");
     const gap = paragraph_gap == null ? null : paragraph_gap / __window_rem_size();
     __apply(this.__id, "text_style", [gap, link ?? null, link_underline ?? null,
-      bg ?? null, color ?? null, border ?? null, radius ?? null, px ?? null]);
+      bg ?? null, color ?? null, border ?? null, radius ?? null, px ?? null,
+      inline_code.py, inline_code.font_size, rule, quote.border_color, quote.border_width,
+      quote.pl, quote.color, quote.bg, list_marker.color, table.scroll_x, table.outer_border,
+      table.vertical_borders, table.row_border_color, table.header_bg, table.header_color,
+      table.cell_px, table.cell_py, table.cell_max_w, table.flush_outer_padding, table.row_hover,
+      ...levels.flatMap(h => [h.size, h.color, h.pt, h.pb, h.weight])].map(v => v ?? null));
     return this;
   };
   methods.drag_paths = function (paths, options = {}) {
@@ -7667,6 +7684,7 @@ impl ShellRuntime {
                 "on_click",
                 "on_link_click",
                 "on_selection_change",
+                "on_task_toggle",
                 "on_mouse_move",
                 "on_window_mouse_move",
                 "on_hover",
@@ -8679,6 +8697,7 @@ impl ShellRuntime {
             "on_click"
             | "on_link_click"
             | "on_selection_change"
+            | "on_task_toggle"
             | "on_resize"
             | "on_size_change"
             | "on_change"
@@ -8748,6 +8767,7 @@ impl ShellRuntime {
             | "highlight_range"
             | "scrollable"
             | "text_style"
+            | "max_lines"
             | "raw_html"
             | "selected"
             | "checked"
@@ -8813,6 +8833,7 @@ impl ShellRuntime {
                     "highlight_range" => "highlight_range",
                     "scrollable" => "scrollable",
                     "text_style" => "text_style",
+                    "max_lines" => "max_lines",
                     "raw_html" => "raw_html",
                     "selected" => "selected",
                     "checked" => "checked",
@@ -10734,6 +10755,7 @@ fn callback_op_name(method: &str) -> Option<&'static str> {
         "on_click" => "on_click",
         "on_link_click" => "on_link_click",
         "on_selection_change" => "on_selection_change",
+        "on_task_toggle" => "on_task_toggle",
         "on_mouse_move" => "on_mouse_move",
         "on_window_mouse_move" => "on_window_mouse_move",
         "on_hover" => "on_hover",
