@@ -194,7 +194,7 @@ fn local_path(path: &str) -> bool {
 }
 
 pub(super) fn decorate(view: TextView, chips: Vec<Vec<super::Bridged>>) -> TextView {
-    use gpui::{ParentElement, Styled, div, px};
+    use gpui::{InteractiveElement, IntoElement, ParentElement, Styled, div, px};
     let matches = chips
         .iter()
         .map(|args| {
@@ -209,12 +209,29 @@ pub(super) fn decorate(view: TextView, chips: Vec<Vec<super::Bridged>>) -> TextV
         .collect();
     view.link_chips(matches, move |ix, label| {
         let args = &chips[ix];
+        let radius = args.get(7).and_then(|v| v.as_f32().ok()).unwrap_or(0.);
+        let pad_x = args.get(8).and_then(|v| v.as_f32().ok()).unwrap_or(0.);
+        let weight = args.get(9).and_then(|v| v.as_f32().ok());
+        let gap = args.get(10).and_then(|v| v.as_f32().ok()).unwrap_or(3.);
+        let icon_size = args.get(11).and_then(|v| v.as_f32().ok()).unwrap_or(14.);
+        let underline_hover = args
+            .get(12)
+            .map(|v| !matches!(v, super::Bridged::Bool(false)))
+            .unwrap_or(true);
         let mut pill = div()
             .flex()
             .items_center()
-            .gap(px(4.))
-            .rounded(px(args[7].as_f32().unwrap_or_default()))
-            .px(px(args[8].as_f32().unwrap_or_default()));
+            .line_height(gpui::relative(1.2))
+            .gap(px(gap));
+        if radius > 0. {
+            pill = pill.rounded(px(radius));
+        }
+        if pad_x > 0. {
+            pill = pill.px(px(pad_x));
+        }
+        if let Some(weight) = weight {
+            pill = pill.font_weight(gpui::FontWeight(weight));
+        }
         if let Ok(color) = args[4].as_color() {
             pill = pill.bg(color);
         }
@@ -231,14 +248,21 @@ pub(super) fn decorate(view: TextView, chips: Vec<Vec<super::Bridged>>) -> TextV
             if path.ends_with(".svg")
                 && let Ok(color) = args[3].as_color()
             {
-                pill = pill.child(gpui::svg().path(key).size(px(14.)).text_color(color));
+                pill = pill.child(gpui::svg().path(key).size(px(icon_size)).text_color(color));
             } else {
                 pill = pill.child(
-                    gpui::img(ImageSource::Resource(gpui::Resource::Embedded(key))).size(px(14.)),
+                    gpui::img(ImageSource::Resource(gpui::Resource::Embedded(key)))
+                        .size(px(icon_size))
+                        .rounded(px(2.)),
                 );
             }
         }
-        gpui_base::InlineElement::new(pill.child(label))
+        let content = if underline_hover {
+            div().hover(|s| s.underline()).child(label).into_any_element()
+        } else {
+            label.into_any_element()
+        };
+        gpui_base::InlineElement::new(pill.child(content))
     })
 }
 

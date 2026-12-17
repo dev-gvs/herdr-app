@@ -6815,11 +6815,15 @@ globalThis.__gpui = (() => {
     __apply(this.__id, "image_max_size", [width, height]);
     return this;
   };
-  methods.link_chip = function ({url, prefix, icon, icon_color, bg, border, color, radius = 4, px = 4}) {
-    if (typeof (url ?? prefix) !== "string" || ![radius, px].every(n => Number.isFinite(n) && n >= 0))
+  methods.link_chip = function ({url, prefix, icon, icon_color, bg, border, color, radius = 0, px = 0, weight, gap = 3, icon_size = 14, underline_hover = true}) {
+    if (typeof (url ?? prefix) !== "string" || ![radius, px, gap, icon_size].every(n => Number.isFinite(n) && n >= 0))
       throw new TypeError("expected a link match and nonnegative sizes");
+    if (weight != null && (!Number.isFinite(weight) || weight <= 0))
+      throw new TypeError("expected a positive font weight");
+    if (typeof underline_hover !== "boolean")
+      throw new TypeError("expected boolean underline_hover");
     __apply(this.__id, "link_chip", [url ?? null, prefix ?? null, icon ?? null, icon_color ?? null,
-      bg ?? null, border ?? null, color ?? null, radius, px]);
+      bg ?? null, border ?? null, color ?? null, radius, px, weight ?? null, gap, icon_size, underline_hover]);
     return this;
   };
   methods.reveal_range = function (start, end, handler) {

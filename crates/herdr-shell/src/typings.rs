@@ -2538,7 +2538,7 @@ const BASE: &str = r#"  /** A row. */
     /** Overrides TextView's default URL opening and reports the resolved URL. */
     on_link_context_menu(handler: (url: string, position: Point, cx: Context) => void): this;
     image_max_size(maxWidth: number, maxHeight?: number): this;
-    link_chip(match: { url?: string; prefix?: string; icon?: string; icon_color?: string; bg?: string; border?: string; color?: string; radius?: number; px?: number }): this;
+    link_chip(match: { url?: string; prefix?: string; icon?: string; icon_color?: string; bg?: string; border?: string; color?: string; radius?: number; px?: number; weight?: number; gap?: number; icon_size?: number; underline_hover?: boolean }): this;
     reveal_range(start: number, end: number, handler: (bounds: ElementBounds, cx: Context) => void): this;
     on_link_click(handler: (url: string, cx: Context) => void): this;
     /**
