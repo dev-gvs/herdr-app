@@ -141,6 +141,12 @@ pub struct BackgroundSpec {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum BackgroundKind {
+    Glass {
+        color: String,
+        blur: f32,
+        saturation: f32,
+        grain: f32,
+    },
     Solid {
         color: String,
     },
@@ -180,6 +186,12 @@ impl BackgroundKind {
         let kind = match kind {
             "solid" => Self::Solid {
                 color: text(0, "solid background needs a color")?,
+            },
+            "glass" => Self::Glass {
+                color: text(0, "glass needs a color")?,
+                blur: number(1, "invalid blur")?.clamp(0., 64.),
+                saturation: number(2, "invalid saturation")?.clamp(0., 4.),
+                grain: number(3, "invalid grain")?.clamp(0., 1.),
             },
             "linear-gradient" => Self::LinearGradient {
                 angle: number(0, "gradient angle must be finite")?,

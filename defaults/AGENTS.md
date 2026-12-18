@@ -1396,7 +1396,7 @@ With `.on_task_toggle((event, cx) => …)`, update the Markdown at
 Markdown images can use app-home paths like `data/chat/photo.png`.
 `.image_max_size(480)` fits images inside a 480-pixel square.
 `.link_chip({prefix: "herdr-file://", icon: "mods/chat/file.svg"})` styles
-Markdown links. Exact `url` matches take precedence.
+Markdown links. Use `font_size` and `min_width` for compact references. Exact `url` matches take precedence.
 Use `.on_link_context_menu((url, position, cx) => …)` for links and linked images.
 `.reveal_range(start, end, (bounds, cx) => …)` reports the first rendered
 line in window pixels when its bounds or Markdown source offsets change.
@@ -1460,6 +1460,7 @@ color or `{ color, bold, italic, underline, strikethrough }`, so a token type su
 code points, LSP's `utf-32`: ask the server for it in `general.positionEncodings`.
 Don't advertise `snippetSupport`: the editor inserts text as it comes.
 The full surface is in `gpui-kit.d.ts` next to this file.
+Use `.bg(Background.glass("#202020cc", 16, 1.08, 0.035))` for backdrop blur, saturation and grain on WGPU. Other renderers use only the tint.
 Use `.bg(Background.linear_gradient(45, "#ff0000", "#0000ff"))` for gradients,
 `.tabular_nums()` for fixed-width digits and `TextView`'s `.stream_fade(120)`
 for appended text. On Linux, `cx.write_to_clipboard({ text, html })` offers both

@@ -60,6 +60,12 @@ impl BackgroundSpec {
         let color = |value: &str| Bridged::Str(value.to_owned()).as_color().ok();
         let background = match &self.kind {
             BackgroundKind::Solid { color: value } => gpui::solid_background(color(value)?),
+            BackgroundKind::Glass {
+                color: value,
+                blur,
+                saturation,
+                grain,
+            } => gpui::Background::glass(color(value)?.into(), *blur, *saturation, *grain),
             BackgroundKind::LinearGradient {
                 angle,
                 from,

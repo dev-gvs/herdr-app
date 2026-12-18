@@ -222,13 +222,16 @@ pub(super) fn decorate(view: TextView, chips: Vec<Vec<super::Bridged>>) -> TextV
         if let Some(weight) = weight {
             style.font_weight = gpui::FontWeight(weight);
         }
-        let em = context.font_size();
-        let line = window.text_system().shape_line(
-            label.clone(),
-            em,
-            &[style.to_run(label.len())],
-            None,
-        );
+        let em = args
+            .get(13)
+            .and_then(|v| v.as_f32().ok())
+            .map(px)
+            .unwrap_or_else(|| context.font_size());
+        let min_width = args.get(14).and_then(|v| v.as_f32().ok()).unwrap_or(0.);
+        let line =
+            window
+                .text_system()
+                .shape_line(label.clone(), em, &[style.to_run(label.len())], None);
         // Snap the inset, not the compact line height, to keep both baselines
         // on the same device pixel when the two line heights differ by an odd pixel.
         let body = window.pixel_snap(style.line_height.to_pixels(style.font_size, context.rem_size()));
@@ -246,7 +249,10 @@ pub(super) fn decorate(view: TextView, chips: Vec<Vec<super::Bridged>>) -> TextV
         if pad_x > 0. {
             pill = pill.px(px(pad_x));
         }
-        pill = pill.font_weight(style.font_weight);
+        pill = pill.font_weight(style.font_weight).text_size(em);
+        if min_width > 0. {
+            pill = pill.min_w(px(min_width)).justify_center();
+        }
         if let Ok(color) = args[4].as_color() {
             pill = pill.bg(color);
         }

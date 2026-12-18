@@ -462,7 +462,7 @@ fn gradient_and_tabular_digits_are_chainable(cx: &mut TestAppContext) {
 import { Background, View, div } from "gpui-kit";
 export default class Gradient extends View {
   render() {
-    return div().bg(Background.linear_gradient(45, "#ff0000", "#0000ff")).tabular_nums();
+    return div().bg(Background.linear_gradient(45, "#ff0000", "#0000ff")).tabular_nums().child(div().bg(Background.glass("#202020cc", 16, 1.08, 0.035)));
   }
 }
 "##,
@@ -482,7 +482,7 @@ export default class Gradient extends View {
     });
 
     assert!(
-        tree.contains(".bg[Str(\"linear-gradient\")") && tree.contains(".tabular_nums"),
+        tree.contains(".bg[Str(\"linear-gradient\")") && tree.contains(".tabular_nums") && tree.contains(".bg[Str(\"glass\")"),
         "{tree}"
     );
 }

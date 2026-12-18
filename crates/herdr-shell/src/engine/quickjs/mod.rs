@@ -6819,7 +6819,9 @@ globalThis.__gpui = (() => {
     __apply(this.__id, "image_max_size", [width, height]);
     return this;
   };
-  methods.link_chip = function ({url, prefix, icon, icon_color, bg, border, color, radius = 0, px = 0, weight, gap = 3, icon_size = 14, underline_hover = true}) {
+  methods.link_chip = function ({url, prefix, icon, icon_color, bg, border, color, radius = 0, px = 0, weight, gap = 3, icon_size = 14, underline_hover = true, font_size, min_width = 0}) {
+    if ((font_size != null && (!Number.isFinite(font_size) || font_size <= 0)) || !Number.isFinite(min_width) || min_width < 0)
+      throw new TypeError("invalid link chip size");
     if (typeof (url ?? prefix) !== "string" || ![radius, px, gap, icon_size].every(n => Number.isFinite(n) && n >= 0))
       throw new TypeError("expected a link match and nonnegative sizes");
     if (weight != null && (!Number.isFinite(weight) || weight <= 0))
@@ -6827,7 +6829,7 @@ globalThis.__gpui = (() => {
     if (typeof underline_hover !== "boolean")
       throw new TypeError("expected boolean underline_hover");
     __apply(this.__id, "link_chip", [url ?? null, prefix ?? null, icon ?? null, icon_color ?? null,
-      bg ?? null, border ?? null, color ?? null, radius, px, weight ?? null, gap, icon_size, underline_hover]);
+      bg ?? null, border ?? null, color ?? null, radius, px, weight ?? null, gap, icon_size, underline_hover, font_size ?? null, min_width]);
     return this;
   };
   methods.reveal_range = function (start, end, handler) {
@@ -7403,6 +7405,8 @@ globalThis.__gpui = (() => {
         if (typeof percentage !== "number" || !Number.isFinite(percentage)) throw new TypeError("background stop percentage must be finite");
         return Object.freeze({ __backgroundStop: true, color: String(color), percentage });
       },
+      glass: (color, blur = 12, saturation = 1.14, grain = 0.035) =>
+        background("glass", [String(color), String(blur), String(saturation), String(grain)]),
       linear_gradient: (angle, from, to) => {
         angle = Number(angle);
         if (!Number.isFinite(angle)) throw new TypeError("linear gradient angle must be finite");
