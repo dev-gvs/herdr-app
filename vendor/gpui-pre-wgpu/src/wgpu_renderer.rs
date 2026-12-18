@@ -122,6 +122,7 @@ pub struct WgpuSurfaceConfig {
 
 struct WgpuPipelines {
     quads: wgpu::RenderPipeline,
+    glass: wgpu::RenderPipeline,
     opaque_quads: wgpu::RenderPipeline,
     shadows: wgpu::RenderPipeline,
     path_tiles: wgpu::RenderPipeline,
@@ -222,6 +223,7 @@ struct WgpuRendererCore {
     dual_source_blending: bool,
     transient_attachments: bool,
     adapter_info: wgpu::AdapterInfo,
+    backdrop: Option<(wgpu::Texture, wgpu::BindGroup)>,
     depth_texture: Option<DepthTexture>,
     /// Read by the headless renderer to create its render target.
     #[cfg(all(
@@ -473,7 +475,8 @@ impl WgpuRenderer {
         }
 
         let surface_config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | (surface_caps.usages & wgpu::TextureUsages::COPY_SRC),
             format: surface_format,
             color_space: wgpu::SurfaceColorSpace::Auto,
             width: clamped_width.max(1),
@@ -860,6 +863,19 @@ impl WgpuRendererCore {
             &shader_module,
         );
 
+        let glass = create_pipeline(
+            "glass",
+            "vs_quad",
+            "fs_glass",
+            &layouts.globals,
+            &layouts.instances,
+            Some(&layouts.texture),
+            wgpu::PrimitiveTopology::TriangleStrip,
+            &[Some(color_target.clone())],
+            false,
+            &shader_module,
+        );
+
         let opaque_quads = create_pipeline(
             "opaque_quads",
             "vs_opaque_quad",
@@ -991,6 +1007,7 @@ impl WgpuRendererCore {
 
         WgpuPipelines {
             quads,
+            glass,
             opaque_quads,
             shadows,
             path_tiles,
@@ -1468,6 +1485,7 @@ impl WgpuRendererCore {
             dual_source_blending,
             transient_attachments: context.supports_transient_attachments(),
             adapter_info: context.adapter.get_info(),
+            backdrop: None,
             depth_texture: None,
             #[cfg(all(
                 not(target_family = "wasm"),
@@ -1563,6 +1581,32 @@ impl WgpuRendererCore {
                     scene.polychrome_sprites.len(),
                 )
             })?;
+        let frame = frame_view.texture();
+        let glass = frame.usage().contains(wgpu::TextureUsages::COPY_SRC)
+            && scene.quads.iter().any(|q| q.background.is_glass());
+        if glass
+            && self
+                .backdrop
+                .as_ref()
+                .is_none_or(|(t, _)| t.size() != frame.size() || t.format() != frame.format())
+        {
+            let texture = self
+                .resources()
+                .device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("glass backdrop"),
+                    size: frame.size(),
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: frame.format(),
+                    usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                });
+            let bind =
+                self.create_texture_bind_group("glass", &texture.create_view(&Default::default()));
+            self.backdrop = Some((texture, bind));
+        }
         let depth_scale = quad_depth_scale(scene.quads.len());
         let globals = GlobalParams {
             viewport_size: [size.width.0 as f32, size.height.0 as f32],
@@ -1571,7 +1615,7 @@ impl WgpuRendererCore {
             depth_scale,
             quad_count: scene.quads.len() as u32,
             premultiplied_alpha: self.resources().pipelines.premultiplied_alpha as u32,
-            pad: 0,
+            pad: u32::from(glass),
         };
         self.resources().queue.write_buffer(
             &self.resources().globals_buffer,
@@ -1598,36 +1642,43 @@ impl WgpuRendererCore {
                 });
 
         {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("main_pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: frame_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(clear_color),
-                        store: wgpu::StoreOp::Store,
-                    },
-                    depth_slice: None,
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: depth_view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(0.0),
-                        store: wgpu::StoreOp::Discard,
-                    }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
+            let begin = |encoder: &mut wgpu::CommandEncoder, load| {
+                encoder
+                    .begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("main_pass"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: frame_view,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load,
+                                store: wgpu::StoreOp::Store,
+                            },
+                            depth_slice: None,
+                        })],
+                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                            view: depth_view,
+                            depth_ops: Some(wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(0.0),
+                                store: wgpu::StoreOp::Discard,
+                            }),
+                            stencil_ops: None,
+                        }),
+                        ..Default::default()
+                    })
+                    .forget_lifetime()
+            };
+            let mut pass = begin(&mut encoder, wgpu::LoadOp::Clear(clear_color));
             pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
 
-            self.draw_instances(
-                &instance_bindings.quads,
-                &self.resources().pipelines.opaque_quads,
-                instance_range(0..scene.quads.len()),
-                &mut pass,
-            );
-
+            // HERDR: The opaque prepass would put future layers into the backdrop.
+            if !glass {
+                self.draw_instances(
+                    &instance_bindings.quads,
+                    &self.resources().pipelines.opaque_quads,
+                    instance_range(0..scene.quads.len()),
+                    &mut pass,
+                );
+            }
             let viewport_width = size.width.0 as f32;
             let viewport_height = size.height.0 as f32;
             let mut quad_cursor: u32 = 0;
@@ -1653,10 +1704,40 @@ impl WgpuRendererCore {
                 match batch {
                     PrimitiveBatch::Quads(range) => {
                         quad_cursor += range.len() as u32;
+                        let mut start = range.start;
+                        if glass && let Some((texture, bind)) = &self.backdrop {
+                            for i in range
+                                .clone()
+                                .filter(|&i| scene.quads[i].background.is_glass())
+                            {
+                                self.draw_instances(
+                                    &instance_bindings.quads,
+                                    &self.resources().pipelines.quads,
+                                    instance_range(start..i),
+                                    &mut pass,
+                                );
+                                drop(pass);
+                                encoder.copy_texture_to_texture(
+                                    frame.as_image_copy(),
+                                    texture.as_image_copy(),
+                                    frame.size(),
+                                );
+                                pass = begin(&mut encoder, wgpu::LoadOp::Load);
+                                pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
+                                pass.set_bind_group(2, bind, &[]);
+                                self.draw_instances(
+                                    &instance_bindings.quads,
+                                    &self.resources().pipelines.glass,
+                                    instance_range(i..i + 1),
+                                    &mut pass,
+                                );
+                                start = i + 1;
+                            }
+                        }
                         self.draw_instances(
                             &instance_bindings.quads,
                             &self.resources().pipelines.quads,
-                            instance_range(range),
+                            instance_range(start..range.end),
                             &mut pass,
                         )
                     }

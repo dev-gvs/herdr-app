@@ -84,7 +84,7 @@ struct GlobalParams {
     depth_scale: f32,
     quad_count: u32,
     premultiplied_alpha: u32,
-    pad: u32,
+    glass: u32,
 }
 
 struct GammaParams {
@@ -574,7 +574,7 @@ fn vs_quad(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) insta
     let quad = load_quad(instance_id);
 
     var out = QuadVarying();
-    if (is_opaque_rectangle(quad)) {
+    if (globals.glass == 0u && is_opaque_rectangle(quad)) {
         out.position = CULLED_POSITION;
         return out;
     }
@@ -596,12 +596,42 @@ fn vs_quad(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) insta
 
 @fragment
 fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
+    return shade_quad(input, input.background_color0);
+}
+
+@fragment
+fn fs_glass(input: QuadVarying) -> @location(0) vec4<f32> {
+    let quad = load_quad(input.quad_id);
+    let tint = input.background_color0;
+    let pos = input.position.xy;
+    let radius = quad.background.gradient_angle_or_pattern_height;
+    let saturation = quad.background.colors[0].percentage;
+    let grain = quad.background.colors[1].percentage;
+    let noise = fract(52.982 * fract(dot(floor(pos), vec2<f32>(0.06711056, 0.00583715))));
+    var sum = vec3<f32>(0.0);
+    // A rotated disk avoids a visible grid around high-contrast text.
+    var direction = vec2<f32>(cos(noise * 6.283), sin(noise * 6.283));
+    for (var i = 0; i < 32; i++) {
+        let offset = direction * radius * sqrt(-2.0 * log(1.0 - (f32(i) + 0.5) / 32.0));
+        let uv = clamp((pos + offset) / globals.viewport_size, vec2<f32>(0.0), vec2<f32>(1.0));
+        sum += textureSampleLevel(t_sprite, s_sprite, uv, 0.0).rgb;
+        direction = mat2x2<f32>(-0.73737, 0.67549, -0.67549, -0.73737) * direction;
+    }
+    let backdrop = sum / 32.0;
+    let gray = dot(backdrop, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let saturated = mix(vec3<f32>(gray), backdrop, saturation);
+    let highlight = 0.08 * (1.0 - smoothstep(0.0, 1.5, pos.y - quad.bounds.origin.y));
+    let rgb = mix(saturated, tint.rgb, tint.a) + vec3<f32>((noise - 0.5) * grain + highlight);
+    return shade_quad(input, vec4<f32>(rgb, 1.0));
+}
+
+fn shade_quad(input: QuadVarying, fill: vec4<f32>) -> vec4<f32> {
     if ((input.quad_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
         return blend_color(input.background_color0, 1.0);
     }
 
     let quad = load_quad(input.quad_id);
-    let prepared = PreparedBackground(input.background_color0, input.background_color1,
+    let prepared = PreparedBackground(fill, input.background_color1,
         input.background_tag);
     let background = background_color(prepared, quad.background, quad.bounds, input.position.xy);
     let unrounded = !has_rounded_corners(quad.corner_radii);
