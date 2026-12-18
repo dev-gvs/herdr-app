@@ -1998,3 +1998,29 @@ fn status_bar_counts_agents_in_the_singular_and_the_plural(cx: &mut TestAppConte
     assert!(tree.contains("2 agents"), "two agents are plural: {tree}");
     assert!(tree.contains("2 need you") && !tree.contains("2 needs you"), "two blocked agents need you: {tree}");
 }
+
+#[gpui::test]
+fn rounded_glass_samples_one_backdrop(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    std::fs::write(staged.0.join("main.js"), r##"
+import { Background, View, div } from "gpui-kit";
+export default class Card extends View {
+  render() {
+    return div().w(600).h(100).rounded(16).bg(Background.glass("#202020cc", 16, 1.08, 0));
+  }
+}
+"##).unwrap();
+    let runtime = ShellRuntime::new_isolated().unwrap();
+    let window = cx.add_window(|window, cx| {
+        RootedView(runtime.try_load(&staged.0, window, cx).unwrap())
+    });
+    let mut context = gpui::VisualTestContext::from_window(window.into(), cx);
+    context.run_until_parked();
+    context.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let surfaces = window.painted_quads().into_iter()
+            .filter(|quad| quad.background.is_glass()).count();
+        assert_eq!(surfaces, 1);
+    });
+}

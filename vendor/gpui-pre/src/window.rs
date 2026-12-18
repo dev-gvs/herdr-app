@@ -5268,11 +5268,16 @@ impl Window {
         let opacity = self.element_opacity();
         let snapped_bounds = self.snap_bounds(quad.bounds);
         let snapped_border_widths = self.snap_border_widths(quad.border_widths);
+        // HERDR: The blur kernel samples device pixels, while mods specify logical pixels.
+        let mut background = quad.background.opacity(opacity);
+        if background.is_glass() {
+            background.gradient_angle_or_pattern_height *= self.scale_factor();
+        }
         let quad = Quad {
             order: 0,
             bounds: snapped_bounds,
             content_mask: self.snapped_content_mask(),
-            background: quad.background.opacity(opacity),
+            background,
             border_color: quad.border_color.opacity(opacity),
             corner_radii: quad.corner_radii.scale(self.scale_factor()),
             border_widths: snapped_border_widths,
@@ -5291,7 +5296,8 @@ impl Window {
 
         let is_rectangle =
             quad.border_widths == Edges::default() && quad.corner_radii == Corners::default();
-        if has_background && is_rectangle {
+        // HERDR: Separate strips would sample the already blurred center and leave seams.
+        if has_background && (is_rectangle || quad.background.is_glass()) {
             self.next_frame.scene.insert_primitive(quad);
             return;
         }
