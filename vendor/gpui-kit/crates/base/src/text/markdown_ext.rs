@@ -38,6 +38,10 @@ pub type BlockSurfaceRenderFn = dyn Fn(&mut Window, &mut App) -> Div + Send + Sy
 /// Parser for a single inline AST node; follows the block parser contract.
 type MarkdownInlineParserFn = MarkdownBlockParserFn;
 
+type ChipRenderer = dyn Fn(usize, SharedString, &InlineRenderContext, &Window) -> InlineElement
+    + Send
+    + Sync;
+
 /// Produces a native GPUI inline element, or `None` for atomic text fallback.
 /// Read prepared resources here; start asynchronous work outside rendering.
 type MarkdownInlineRenderFn = dyn Fn(&MarkdownNode, &InlineRenderContext, &mut Window, &mut App) -> Option<InlineElement>
@@ -249,8 +253,7 @@ impl PartialEq for MarkdownNode {
 pub struct MarkdownExtensions {
     pub(crate) image_limit: Option<gpui::Size<gpui::Pixels>>,
     pub(crate) chips: Vec<(bool, String)>,
-    pub(crate) chip_renderer:
-        Option<Arc<dyn Fn(usize, SharedString) -> InlineElement + Send + Sync>>,
+    pub(crate) chip_renderer: Option<Arc<ChipRenderer>>,
     enable_mdx: bool,
     enable_frontmatter: bool,
     disable_raw_html: bool,
@@ -560,7 +563,7 @@ impl MarkdownExtensions {
             && let Some(ix) = node.data::<usize>()
             && let Some(render) = &self.chip_renderer
         {
-            return Some(render(*ix, node.shared_text()));
+            return Some(render(*ix, node.shared_text(), context, window));
         }
         self.inline_renderers
             .get(node.name())

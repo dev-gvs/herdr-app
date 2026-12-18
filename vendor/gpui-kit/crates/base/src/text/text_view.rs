@@ -655,9 +655,21 @@ impl TextView {
     }
 
     pub fn link_chips(
-        mut self,
+        self,
         matches: Vec<(bool, String)>,
         render: impl Fn(usize, SharedString) -> crate::InlineElement + Send + Sync + 'static,
+    ) -> Self {
+        self.link_chips_with_context(matches, move |ix, label, _, _| render(ix, label))
+    }
+
+    // HERDR: A compact label needs its own font metrics to share the prose baseline.
+    pub fn link_chips_with_context(
+        mut self,
+        matches: Vec<(bool, String)>,
+        render: impl Fn(usize, SharedString, &crate::InlineRenderContext, &Window) -> crate::InlineElement
+            + Send
+            + Sync
+            + 'static,
     ) -> Self {
         let ext = Arc::make_mut(&mut self.markdown_extensions);
         ext.chips = matches;

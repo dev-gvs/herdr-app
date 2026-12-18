@@ -266,7 +266,9 @@ Run these once Stage 2a (GPUI `0.3.14`) and Stage 2b (`gpui-base`) are joined:
 ### gpui-kit / gpui-base TextView
 
 Herdr mods need separate link context menus, selectable Markdown chips,
-proportional image limits and source-range line bounds for Find. Verify with
+proportional image limits and source-range line bounds for Find. Compact link
+labels need the surrounding font metrics for baseline alignment. Verify with
+`cargo test --locked --test shot_pixels`,
 `just test-base text::` and the herdr-shell render tests.
 
 ### GPUI clipboard formats and table edges
