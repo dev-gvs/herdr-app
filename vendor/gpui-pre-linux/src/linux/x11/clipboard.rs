@@ -77,7 +77,8 @@ x11rb::atom_manager! {
         TEXT,
         TEXT_MIME_UNKNOWN: b"text/plain",
 
-        // HTML: b"text/html",
+        HTML: b"text/html",
+        HTML_UTF8: b"text/html;charset=utf-8",
         // URI_LIST: b"text/uri-list",
 
         PNG__MIME: ImageFormat::mime_type(ImageFormat::Png ).as_bytes(),
@@ -285,7 +286,13 @@ impl Inner {
     /// `formats` must be a slice of atoms, where each atom represents a target format.
     /// The first format from `formats`, which the clipboard owner supports will be the
     /// format of the return value.
-    fn read(&self, formats: &[Atom], selection: ClipboardKind) -> Result<ClipboardData> {
+    fn read(
+        &self,
+        formats: &[Atom],
+        text_formats: &[Atom],
+        selection: ClipboardKind,
+    ) -> Result<(ClipboardData, Option<String>)> {
+        let html_formats = [self.atoms.HTML, self.atoms.HTML_UTF8];
         // if we are the current owner, we can get the current clipboard ourselves
         if self.is_owner(selection)? {
             let data = self.selection_of(selection).data.read();
@@ -293,7 +300,11 @@ impl Inner {
                 for data in data_list {
                     for format in formats {
                         if *format == data.format {
-                            return Ok(data.clone());
+                            let html = data_list
+                                .iter()
+                                .find(|entry| html_formats.contains(&entry.format))
+                                .and_then(|entry| String::from_utf8(entry.bytes.clone()).ok());
+                            return Ok((data.clone(), html));
                         }
                     }
                 }
@@ -302,6 +313,7 @@ impl Inner {
         }
         let reader = XContext::new(&self.display)?;
 
+        let mut html_target = None;
         let highest_precedence_format =
             match self.read_single(&reader, selection, self.atoms.TARGETS) {
                 Err(err) => {
@@ -311,6 +323,9 @@ impl Inner {
                 Ok(ClipboardData { bytes, format }) => {
                     if format == self.atoms.ATOM {
                         let available_formats = Self::parse_formats(&bytes);
+                        html_target = html_formats
+                            .into_iter()
+                            .find(|atom| available_formats.contains(atom));
                         formats
                             .iter()
                             .find(|format| available_formats.contains(format))
@@ -335,7 +350,12 @@ impl Inner {
                 );
                 return Err(Error::ConversionFailure);
             }
-            return Ok(data);
+            let html = html_target
+                .filter(|_| text_formats.contains(&data.format))
+                .and_then(|target| self.read_single(&reader, selection, target).ok())
+                .filter(|entry| html_formats.contains(&entry.format))
+                .and_then(|entry| String::from_utf8(entry.bytes).ok());
+            return Ok((data, html));
         }
 
         log::trace!("Falling back on attempting to convert clipboard to each format.");
@@ -343,7 +363,7 @@ impl Inner {
             match self.read_single(&reader, selection, *format) {
                 Ok(data) => {
                     if formats.contains(&data.format) {
-                        return Ok(data);
+                        return Ok((data, None));
                     } else {
                         log::trace!(
                             "Conversion to {} responded with {} which is not supported",
@@ -698,6 +718,9 @@ impl Inner {
                         // add all equivalent formats to the supported targets
                         targets.push(self.atoms.UTF8_MIME_0);
                         targets.push(self.atoms.UTF8_MIME_1);
+                        targets.push(self.atoms.TEXT_MIME_UNKNOWN);
+                    } else if data.format == self.atoms.HTML {
+                        targets.push(self.atoms.HTML_UTF8);
                     }
                 }
             }
@@ -718,7 +741,18 @@ impl Inner {
             log::trace!("Handling request for (probably) the clipboard contents.");
             let data = self.selection_of(selection).data.read();
             if let Some(data_list) = &*data {
-                success = match data_list.iter().find(|d| d.format == event.target) {
+                let format = if [
+                    self.atoms.UTF8_MIME_0,
+                    self.atoms.UTF8_MIME_1,
+                    self.atoms.TEXT_MIME_UNKNOWN,
+                ].contains(&event.target) {
+                    self.atoms.UTF8_STRING
+                } else if event.target == self.atoms.HTML_UTF8 {
+                    self.atoms.HTML
+                } else {
+                    event.target
+                };
+                success = match data_list.iter().find(|d| d.format == format) {
                     Some(data) => {
                         self.server
                             .conn
@@ -984,13 +1018,20 @@ impl Clipboard {
     pub(crate) fn set_text(
         &self,
         message: Cow<'_, str>,
+        html: Option<&str>,
         selection: ClipboardKind,
         wait: WaitConfig,
     ) -> Result<()> {
-        let data = vec![ClipboardData {
+        let mut data = vec![ClipboardData {
             bytes: message.into_owned().into_bytes(),
             format: self.inner.atoms.UTF8_STRING,
         }];
+        if let Some(html) = html {
+            data.push(ClipboardData {
+                bytes: html.as_bytes().to_vec(),
+                format: self.inner.atoms.HTML,
+            });
+        }
         self.inner.write(data, selection, wait)
     }
 
@@ -1043,7 +1084,15 @@ impl Clipboard {
         format_atoms.extend(image_entries.iter().map(|(atom, _)| *atom));
         format_atoms.extend_from_slice(text_format_atoms);
 
-        let result = self.inner.read(&format_atoms, selection)?;
+        let html_formats = [self.inner.atoms.HTML, self.inner.atoms.HTML_UTF8];
+        format_atoms.extend(html_formats);
+        let (result, html) = self
+            .inner
+            .read(&format_atoms, text_format_atoms, selection)?;
+        if html_formats.contains(&result.format) {
+            let html = String::from_utf8(result.bytes).map_err(|_| Error::ConversionFailure)?;
+            return Ok(gpui::ClipboardEntry::Html(html).into());
+        }
 
         log::trace!(
             "read clipboard as format {:?}",
@@ -1069,7 +1118,11 @@ impl Clipboard {
         } else {
             String::from_utf8(result.bytes).map_err(|_| Error::ConversionFailure)?
         };
-        Ok(ClipboardItem::new_string(text))
+        let mut item = ClipboardItem::new_string(text);
+        if let Some(html) = html {
+            item.entries.push(gpui::ClipboardEntry::Html(html));
+        }
+        Ok(item)
     }
 
     pub fn is_owner(&self, selection: ClipboardKind) -> bool {

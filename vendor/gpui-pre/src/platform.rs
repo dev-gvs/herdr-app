@@ -3260,9 +3260,11 @@ impl std::fmt::Display for ClipboardReadError {
 
 impl std::error::Error for ClipboardReadError {}
 
-/// Either a ClipboardString or a ClipboardImage
 #[derive(Clone, Debug, Eq, PartialEq)]
+/// Multiple representations may coexist so consumers can choose a supported format.
 pub enum ClipboardEntry {
+    /// HERDR: Kept separate so plain-text pastes never include markup.
+    Html(String),
     /// A string entry
     String(ClipboardString),
     /// An image entry
@@ -3272,6 +3274,21 @@ pub enum ClipboardEntry {
 }
 
 impl ClipboardItem {
+    /// Plain text provides a fallback for consumers without rich paste.
+    pub fn new_html(text: String, html: String) -> Self {
+        let mut item = Self::new_string(text);
+        item.entries.push(ClipboardEntry::Html(html));
+        item
+    }
+
+    /// The first HTML representation takes precedence when several are available.
+    pub fn html(&self) -> Option<&str> {
+        self.entries.iter().find_map(|entry| match entry {
+            ClipboardEntry::Html(html) => Some(html.as_str()),
+            _ => None,
+        })
+    }
+
     /// Create a new ClipboardItem::String with no associated metadata
     pub fn new_string(text: String) -> Self {
         Self {

@@ -171,7 +171,7 @@ impl Pasteboard {
             [ClipboardEntry::Image(image)] => {
                 self.write_image(image);
             }
-            [ClipboardEntry::ExternalPaths(_)] => {}
+            [ClipboardEntry::Html(_)] | [ClipboardEntry::ExternalPaths(_)] => {}
             _ => {
                 // Agus NB: We're currently only writing string entries to the clipboard when we have more than one.
                 //

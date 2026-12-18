@@ -4350,7 +4350,7 @@ impl BlockNode {
             // gesture is locked to its starting axis and a horizontal swipe
             // is consumed before an ancestor scroller (`gpui::list` under
             // `TextView::scrollable`) can take its vertical component.
-            horizontal_scroll_area(
+            let viewport = horizontal_scroll_area(
                 block_element_id("table", table.span, options.ix),
                 &scroll_handle,
                 &frame,
@@ -4360,8 +4360,15 @@ impl BlockNode {
                 // `w(min_total_w)` keeps the floors once they are reached,
                 // letting the track exceed the viewport and scroll.
                 div().min_w_full().w(px(min_total_w)).children(rows),
-            )
-            .into_any_element()
+            );
+            if style.table_outer_border {
+                viewport.into_any_element()
+            } else {
+                let surface = style.table_background().unwrap_or(cx.theme().tokens.colors.surface);
+                div().relative().w_full().child(viewport)
+                    .child(table_edge_fade(scroll_handle, surface))
+                    .into_any_element()
+            }
         } else {
             div()
                 // Scopes the row ids to this table, as the scroll area's id
@@ -7283,4 +7290,35 @@ fn table_style_modes() {
     assert_eq!(flat.table().overflow.x, Some(Overflow::Scroll));
     assert_eq!(table_cell_padding_x(&flat, px(16.), true, true), 0.);
     assert_eq!(table_cell_padding_x(&flat, px(16.), false, true), 12.);
+}
+
+// HERDR: Read the offset at paint time so wheel input and column resizing
+// never leave a fade over a fully visible edge.
+fn table_edge_fade(scroll: ScrollHandle, surface: Hsla) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let left = -scroll.offset().x;
+            let right = scroll.max_offset().x - left;
+            for (remaining, angle) in [(left, 90.), (right, 270.)] {
+                let width = remaining.min(px(24.)).min(bounds.size.width / 2.);
+                if width <= px(0.) {
+                    continue;
+                }
+                let mut edge = bounds;
+                if angle == 270. {
+                    edge.origin.x = bounds.right() - width;
+                }
+                edge.size.width = width;
+                let gradient = gpui::linear_gradient(
+                    angle,
+                    gpui::linear_color_stop(surface, 0.),
+                    gpui::linear_color_stop(surface.opacity(0.), 1.),
+                );
+                window.paint_quad(gpui::fill(edge, gradient));
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
 }

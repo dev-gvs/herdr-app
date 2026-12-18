@@ -14,6 +14,7 @@ use crate::linux::platform::{PIPE_READ_TIMEOUT, read_fd_with_timeout};
 use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
 
 /// Text mime types that we'll offer to other programs.
+pub(crate) const HTML_MIME_TYPES: [&str; 2] = ["text/html", "text/html;charset=utf-8"];
 pub(crate) const TEXT_MIME_TYPES: [&str; 3] =
     ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
 pub(crate) const FILE_LIST_MIME_TYPE: &str = "text/uri-list";
@@ -96,11 +97,31 @@ impl<T: ReceiveData> DataOffer<T> {
     }
 
     fn read_text(&self, connection: &Connection) -> Option<ClipboardItem> {
-        let mime_type = self.mime_types.iter().find(|&mime_type| {
-            ALLOWED_TEXT_MIME_TYPES
-                .iter()
-                .any(|&allowed| allowed == mime_type)
-        })?;
+        let mut item = self.read_plain(connection);
+        if let Some(html) = HTML_MIME_TYPES
+            .iter()
+            .find(|mime| self.has_mime_type(mime))
+            .and_then(|mime| self.read_bytes(connection, mime))
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+        {
+            item.get_or_insert_with(|| ClipboardItem { entries: vec![] })
+                .entries
+                .push(ClipboardEntry::Html(html));
+        }
+        item
+    }
+
+    fn read_plain(&self, connection: &Connection) -> Option<ClipboardItem> {
+        let mime_type = self
+            .mime_types
+            .iter()
+            .find(|&mime_type| {
+                ALLOWED_TEXT_MIME_TYPES
+                    .iter()
+                    .any(|&allowed| allowed == mime_type)
+            })
+            .map(String::as_str)
+            .or_else(|| self.has_mime_type("text/plain").then_some("text/plain"))?;
         let bytes = self.read_bytes(connection, mime_type)?;
         let text_content = match String::from_utf8(bytes) {
             Ok(content) => content,
@@ -174,19 +195,23 @@ impl Clipboard {
         self.self_mime.clone()
     }
 
-    pub fn send(&self, _mime_type: String, fd: OwnedFd) {
-        if let Some(text) = self.contents.as_ref().and_then(|contents| contents.text()) {
-            self.send_bytes(fd, text.as_bytes().to_owned());
-        }
+    pub fn send(&self, mime_type: String, fd: OwnedFd) {
+        self.send_item(self.contents.as_ref(), mime_type, fd);
     }
 
-    pub fn send_primary(&self, _mime_type: String, fd: OwnedFd) {
-        if let Some(text) = self
-            .primary_contents
-            .as_ref()
-            .and_then(|contents| contents.text())
-        {
-            self.send_bytes(fd, text.as_bytes().to_owned());
+    pub fn send_primary(&self, mime_type: String, fd: OwnedFd) {
+        self.send_item(self.primary_contents.as_ref(), mime_type, fd);
+    }
+
+    fn send_item(&self, item: Option<&ClipboardItem>, mime_type: String, fd: OwnedFd) {
+        if let Some(text) = item.and_then(|item| {
+            if HTML_MIME_TYPES.contains(&mime_type.as_str()) {
+                item.html().map(str::to_owned)
+            } else {
+                item.text()
+            }
+        }) {
+            self.send_bytes(fd, text.into_bytes());
         }
     }
 

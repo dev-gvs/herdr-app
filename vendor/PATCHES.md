@@ -268,3 +268,10 @@ Run these once Stage 2a (GPUI `0.3.14`) and Stage 2b (`gpui-base`) are joined:
 Herdr mods need separate link context menus, selectable Markdown chips,
 proportional image limits and source-range line bounds for Find. Verify with
 `just test-base text::` and the herdr-shell render tests.
+
+### GPUI clipboard formats and table edges
+
+Linux clients offer HTML alongside plain text on X11 and Wayland. macOS and
+Windows use the plain fallback. Verify both MIME types with an external
+clipboard reader. Borderless Markdown tables fade up to 24 px at each edge
+with hidden content. Check both ends after scrolling and resizing.
