@@ -89,6 +89,7 @@ pub fn install(_ctx: &Ctx<'_>, module: &Object<'_>) -> JsResult<()> {
     // reaches them through `cx`. These globals are the implementation the
     // prelude composes onto it; nothing names them from script.
     let globals = ctx.globals();
+    globals.set("__clipboard_read_html", Func::from(read_clipboard_html))?;
     globals.set("__clipboard_read_text", Func::from(read_from_clipboard))?;
     globals.set("__clipboard_write_text", Func::from(write_to_clipboard))?;
     globals.set("__open_url", Func::from(open_url))?;
@@ -922,12 +923,27 @@ fn read_from_clipboard(ctx: Ctx<'_>) -> JsResult<Option<String>> {
     })
 }
 
-fn write_to_clipboard(ctx: Ctx<'_>, text: String) -> JsResult<()> {
+fn read_clipboard_html(ctx: Ctx<'_>) -> JsResult<Option<String>> {
+    if !capabilities().is_clipboard_readable() {
+        return Err(Exception::throw_type(&ctx, CLIPBOARD_READ_DENIED));
+    }
+    with_app(&ctx, "cx.read_clipboard_html()", |app| {
+        app.read_from_clipboard()
+            .and_then(|item| item.html().map(str::to_owned))
+    })
+}
+
+fn write_to_clipboard(ctx: Ctx<'_>, text: String, html: Opt<String>) -> JsResult<()> {
     if !capabilities().is_clipboard_writable() {
         return Err(Exception::throw_type(&ctx, CLIPBOARD_WRITE_DENIED));
     }
     with_app(&ctx, "cx.write_to_clipboard(text)", move |app| {
-        app.write_to_clipboard(ClipboardItem::new_string(text))
+        let html = html.0.unwrap_or_default();
+        app.write_to_clipboard(if html.is_empty() {
+            ClipboardItem::new_string(text)
+        } else {
+            ClipboardItem::new_html(text, html)
+        })
     })
 }
 
@@ -1302,6 +1318,7 @@ mod tests {
             "clipboard",
             "open_url",
             "read_from_clipboard",
+            "read_clipboard_html",
             "write_to_clipboard",
             "localStorage",
             "sessionStorage",

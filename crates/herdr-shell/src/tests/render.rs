@@ -228,6 +228,7 @@ export default class RichText extends View {
       .selectable(true)
       .text_style({ paragraph_gap: 7, link_underline: false, inline_code: { px: 4, radius: 3, py: 2, font_size: 12 },
         headings: { 2: { size: 18 } }, table: { scroll_x: true, outer_border: false } })
+      .stream_fade(120, { stagger_ms: 8, easing: "ease_in_out" })
       .max_lines(3)
       .on_task_toggle((_event, _cx) => {})
       .scrollable(false)
@@ -252,6 +253,7 @@ export default class RichText extends View {
     assert!(tree.contains("TextView html \"message\""), "{tree}");
     assert!(tree.contains("<strong>world</strong>"), "{tree}");
     assert!(tree.contains(":selectable"), "{tree}");
+    assert!(tree.contains(":stream_fade"), "{tree}");
     assert!(tree.contains(":max_lines"), "{tree}");
     assert!(tree.contains(":on_task_toggle(fn)"), "{tree}");
     assert!(tree.contains(":text_style"), "{tree}");
@@ -444,6 +446,45 @@ export default class RichText extends View {{
             }
         }
     }
+}
+
+#[gpui::test]
+fn gradient_and_tabular_digits_are_chainable(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::init(cx));
+
+    let runtime = ShellRuntime::new_isolated().expect("runtime");
+    cx.update(|cx| runtime.set_global(cx));
+
+    let view_type = runtime
+        .load_source(
+            ENTRY,
+            r##"
+import { Background, View, div } from "gpui-kit";
+export default class Gradient extends View {
+  render() {
+    return div().bg(Background.linear_gradient(45, "#ff0000", "#0000ff")).tabular_nums();
+  }
+}
+"##,
+        )
+        .expect("load");
+
+    let window = cx.add_window(|_, _| Empty);
+    let mut context = VisualTestContext::from_window(*window.deref(), cx);
+    let object = context
+        .update(|window, cx| runtime.instantiate(&view_type, window, cx))
+        .expect("instantiate");
+
+    let tree = context.update(|window, cx| {
+        runtime
+            .render_to_spec(&object, None, window, cx)
+            .expect("render")
+    });
+
+    assert!(
+        tree.contains(".bg[Str(\"linear-gradient\")") && tree.contains(".tabular_nums"),
+        "{tree}"
+    );
 }
 
 #[gpui::test]

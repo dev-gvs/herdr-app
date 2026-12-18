@@ -55,6 +55,38 @@ pub(crate) struct NativePath {
     style: StyleRefinement,
 }
 
+impl BackgroundSpec {
+    pub(crate) fn to_background(&self) -> Option<gpui::Background> {
+        let color = |value: &str| Bridged::Str(value.to_owned()).as_color().ok();
+        let background = match &self.kind {
+            BackgroundKind::Solid { color: value } => gpui::solid_background(color(value)?),
+            BackgroundKind::LinearGradient {
+                angle,
+                from,
+                to,
+                color_space,
+            } => gpui::linear_gradient(
+                *angle,
+                gpui::linear_color_stop(color(&from.0)?, from.1),
+                gpui::linear_color_stop(color(&to.0)?, to.1),
+            )
+            .color_space(match color_space.as_str() {
+                "oklab" => gpui::ColorSpace::Oklab,
+                _ => gpui::ColorSpace::Srgb,
+            }),
+            BackgroundKind::PatternSlash {
+                color: value,
+                width,
+                interval,
+            } => gpui::pattern_slash(color(value)?, *width, *interval),
+            BackgroundKind::Checkerboard { color: value, size } => {
+                gpui::checkerboard(color(value)?, *size)
+            }
+        };
+        Some(background.opacity(self.opacity))
+    }
+}
+
 impl NativePath {
     pub(crate) fn new(
         fill: bool,
@@ -83,37 +115,6 @@ impl NativePath {
             style,
         }
     }
-
-    fn background(&self) -> Option<gpui::Background> {
-        let color = |value: &str| Bridged::Str(value.to_owned()).as_color().ok();
-        let background = match &self.background.kind {
-            BackgroundKind::Solid { color: value } => gpui::solid_background(color(value)?),
-            BackgroundKind::LinearGradient {
-                angle,
-                from,
-                to,
-                color_space,
-            } => gpui::linear_gradient(
-                *angle,
-                gpui::linear_color_stop(color(&from.0)?, from.1),
-                gpui::linear_color_stop(color(&to.0)?, to.1),
-            )
-            .color_space(match color_space.as_str() {
-                "oklab" => gpui::ColorSpace::Oklab,
-                _ => gpui::ColorSpace::Srgb,
-            }),
-            BackgroundKind::PatternSlash {
-                color: value,
-                width,
-                interval,
-            } => gpui::pattern_slash(color(value)?, *width, *interval),
-            BackgroundKind::Checkerboard { color: value, size } => {
-                gpui::checkerboard(color(value)?, *size)
-            }
-        };
-        Some(background.opacity(self.background.opacity))
-    }
-
     fn build(&self, bounds: Bounds<Pixels>, window: &Window) -> Option<gpui::Path> {
         let command_point = |args: &[Bridged], offset, bounds| {
             command_point(args, offset, bounds).map(|p| p.map(|c| window.pixel_snap(c)))
@@ -206,7 +207,7 @@ impl Element for NativePath {
         _: &mut App,
     ) {
         if let Some(path) = path.take() {
-            if let Some(background) = self.background() {
+            if let Some(background) = self.background.to_background() {
                 window.paint_path(path, background);
             }
         }

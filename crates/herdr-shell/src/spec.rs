@@ -161,6 +161,55 @@ pub enum BackgroundKind {
     },
 }
 
+impl BackgroundKind {
+    pub(crate) fn parse(
+        kind: &str,
+        value_strings: &[String],
+        color_space: String,
+    ) -> Result<Self, &'static str> {
+        let number = |index: usize, name: &'static str| -> Result<f32, &'static str> {
+            value_strings
+                .get(index)
+                .and_then(|value| value.parse::<f32>().ok())
+                .filter(|value| value.is_finite())
+                .ok_or(name)
+        };
+        let text = |index: usize, name: &'static str| -> Result<String, &'static str> {
+            value_strings.get(index).cloned().ok_or(name)
+        };
+        let kind = match kind {
+            "solid" => Self::Solid {
+                color: text(0, "solid background needs a color")?,
+            },
+            "linear-gradient" => Self::LinearGradient {
+                angle: number(0, "gradient angle must be finite")?,
+                from: (
+                    text(1, "gradient needs a from color")?,
+                    number(2, "gradient from percentage must be finite")?,
+                ),
+                to: (
+                    text(3, "gradient needs a to color")?,
+                    number(4, "gradient to percentage must be finite")?,
+                ),
+                color_space,
+            },
+            "pattern-slash" => Self::PatternSlash {
+                color: text(0, "slash pattern needs a color")?,
+                width: number(1, "slash pattern width must be finite")?,
+                interval: number(2, "slash pattern interval must be finite")?,
+            },
+            "checkerboard" => Self::Checkerboard {
+                color: text(0, "checkerboard needs a color")?,
+                size: number(1, "checkerboard size must be finite")?,
+            },
+            _ => {
+                return Err("unknown Background kind");
+            }
+        };
+        Ok(kind)
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct ModuleComponentSpec {
     pub(crate) module: SharedString,

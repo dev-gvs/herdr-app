@@ -830,7 +830,11 @@ fn parametric_styles(names: &[&'static str]) -> String {
         let _ = writeln!(
             out,
             "    {name}<Self extends Element>(this: Self, value: {}): Self;",
-            argument_of(name).ts_type()
+            if *name == "bg" {
+                "Color | Background"
+            } else {
+                argument_of(name).ts_type()
+            }
         );
     }
     out
@@ -1027,7 +1031,8 @@ const CONTEXT_AND_VIEW: &str = r#"  /**
     /** `App::read_from_clipboard`. `undefined` when it holds no text. */
     read_from_clipboard(): string | undefined;
     /** `App::write_to_clipboard`. */
-    write_to_clipboard(text: string): void;
+    write_to_clipboard(value: string | { text: string; html?: string }): void;
+    read_clipboard_html(): string | null;
 
     /**
      * A focus target the script owns, created once and kept on the view.
@@ -2517,6 +2522,7 @@ const BASE: &str = r#"  /** A row. */
   }
   /** Rich HTML or Markdown text. CSS in HTML is not supported. */
   export interface TextViewElement extends NativeElement {
+    stream_fade(duration_ms: number, opts?: { stagger_ms?: number; easing?: "linear" | "ease_out" | "ease_in_out" }): this;
     text_style(style: {
       paragraph_gap?: number;
       link?: string;
@@ -4470,7 +4476,7 @@ mod tests {
     fn a_parametric_style_is_declared_with_the_type_the_runtime_enforces() {
         let declarations = base_declarations();
         for expected in [
-            "    bg<Self extends Element>(this: Self, value: Color): Self;",
+            "    bg<Self extends Element>(this: Self, value: Color | Background): Self;",
             "    border_color<Self extends Element>(this: Self, value: Color): Self;",
             "    w<Self extends Element>(this: Self, value: Length): Self;",
             "    p<Self extends Element>(this: Self, value: DefiniteLength): Self;",

@@ -348,7 +348,8 @@ declare module "gpui-kit" {
     /** `App::read_from_clipboard`. `undefined` when it holds no text. */
     read_from_clipboard(): string | undefined;
     /** `App::write_to_clipboard`. */
-    write_to_clipboard(text: string): void;
+    write_to_clipboard(value: string | { text: string; html?: string }): void;
+    read_clipboard_html(): string | null;
 
     /**
      * A focus target the script owns, created once and kept on the view.
@@ -1391,7 +1392,7 @@ declare module "gpui-kit" {
     // `.rounded("50%")` are type errors here for the same reason they
     // throw at run time.
     /** Sets the background colour. */
-    bg<Self extends Element>(this: Self, value: Color): Self;
+    bg<Self extends Element>(this: Self, value: Color | Background): Self;
     /** Sets the border width on all four sides. Draws nothing without a colour. */
     border<Self extends Element>(this: Self, value: AbsoluteLength): Self;
     /** Sets the border width on the bottom. */
@@ -1509,7 +1510,7 @@ declare module "gpui-kit" {
     /** Sets the width. */
     w<Self extends Element>(this: Self, value: Length): Self;
 
-    // The 3148 no-argument style methods, generated from GPUI's reflection
+    // The 3149 no-argument style methods, generated from GPUI's reflection
     // table. A name here is a name the runtime dispatches, and the
     // documentation is GPUI's own.
     /**
@@ -19095,6 +19096,8 @@ declare module "gpui-kit" {
      * 1px
      */
     size_px<Self extends Element>(this: Self): Self;
+    /** Uses fixed-width digits. */
+    tabular_nums<Self extends Element>(this: Self): Self;
     /**
      * Sets the text size to 'extra extra large'.
      *
@@ -20805,6 +20808,7 @@ declare module "gpui-base" {
   }
   /** Rich HTML or Markdown text. CSS in HTML is not supported. */
   export interface TextViewElement extends NativeElement {
+    stream_fade(duration_ms: number, opts?: { stagger_ms?: number; easing?: "linear" | "ease_out" | "ease_in_out" }): this;
     text_style(style: {
       paragraph_gap?: number;
       link?: string;

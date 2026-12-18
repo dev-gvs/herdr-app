@@ -1460,6 +1460,10 @@ color or `{ color, bold, italic, underline, strikethrough }`, so a token type su
 code points, LSP's `utf-32`: ask the server for it in `general.positionEncodings`.
 Don't advertise `snippetSupport`: the editor inserts text as it comes.
 The full surface is in `gpui-kit.d.ts` next to this file.
+Use `.bg(Background.linear_gradient(45, "#ff0000", "#0000ff"))` for gradients,
+`.tabular_nums()` for fixed-width digits and `TextView`'s `.stream_fade(120)`
+for appended text. On Linux, `cx.write_to_clipboard({ text, html })` offers both
+formats and `cx.read_clipboard_html()` returns HTML or null. Other platforms use plain text.
 
 ### The `herdr` module
 

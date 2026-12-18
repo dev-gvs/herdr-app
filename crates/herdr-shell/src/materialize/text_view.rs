@@ -442,3 +442,40 @@ fn animation_frames(
 
 #[cfg(test)]
 mod tests;
+
+pub(super) fn stream_fade(args: &[crate::value::Bridged]) -> Option<gpui_base::TextViewMotion> {
+    use crate::value::Bridged;
+    use gpui_base::{Easing, TextViewMotion};
+    let [
+        Bridged::Number(duration),
+        Bridged::Number(stagger),
+        Bridged::Str(easing),
+    ] = args
+    else {
+        return None;
+    };
+    let easing = match easing.as_str() {
+        "linear" => Easing::Linear,
+        "ease_out" => Easing::EaseOut,
+        "ease_in_out" => Easing::EaseInOut,
+        _ => return None,
+    };
+    Some(
+        TextViewMotion::default()
+            .with_stream_fade(Duration::try_from_secs_f64(duration.max(0.) / 1000.).ok()?)
+            .with_stream_fade_stagger(Duration::try_from_secs_f64(stagger / 1000.).ok()?)
+            .with_stream_fade_easing(easing),
+    )
+}
+
+#[test]
+fn stream_fade_timing() {
+    use crate::value::Bridged::{Number, Str};
+    let motion = |ms| stream_fade(&[Number(ms), Number(8.), Str("ease_in_out".into())]).unwrap();
+    assert_eq!(motion(-1.).stream_fade(), Duration::ZERO);
+    assert_eq!(motion(0.).stream_fade(), Duration::ZERO);
+    let motion = motion(120.);
+    assert_eq!(motion.stream_fade(), Duration::from_millis(120));
+    assert_eq!(motion.stream_fade_stagger(), Duration::from_millis(8));
+    assert!(matches!(motion.stream_fade_easing(), gpui_base::Easing::EaseInOut));
+}

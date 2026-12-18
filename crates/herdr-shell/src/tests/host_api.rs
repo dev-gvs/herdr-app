@@ -16,7 +16,11 @@ import { v_flex } from "gpui-base";
 
 export default class Probe extends View {
   init(_props, cx) {
+    cx.write_to_clipboard({ text: "π", html: "<b>π</b>" });
+    if (cx.read_from_clipboard() !== "π" || cx.read_clipboard_html() !== "<b>π</b>")
+      throw new Error("rich clipboard mismatch");
     cx.write_to_clipboard("written by JavaScript");
+    if (cx.read_clipboard_html() !== null) throw new Error("stale HTML");
     this.value = cx.read_from_clipboard();
   }
   render() { return v_flex().child(this.value); }

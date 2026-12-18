@@ -5953,7 +5953,11 @@ globalThis.__gpui = (() => {
   };
   const defineParamStyle = (name, index) => {
     methods[name] = function (value) {
-      __applyParamStyle(this.__id, index, value);
+      if (name === "bg" && value?.__background) {
+        __apply(this.__id, name, [value.kind, value.opacityFactor, value.colorSpace, ...value.values]);
+      } else {
+        __applyParamStyle(this.__id, index, value);
+      }
       return this;
     };
   };
@@ -6833,6 +6837,15 @@ globalThis.__gpui = (() => {
     __apply(this.__id, "reveal_range", [handler]);
     return this;
   };
+  methods.stream_fade = function (duration, opts = {}) {
+    const stagger = opts.stagger_ms ?? 0;
+    const easing = opts.easing ?? "ease_out";
+    if (!Number.isFinite(duration) || !Number.isFinite(stagger) || stagger < 0 ||
+        !["linear", "ease_out", "ease_in_out"].includes(easing))
+      throw new TypeError("invalid stream_fade duration, stagger or easing");
+    __apply(this.__id, "stream_fade", [duration, stagger, easing]);
+    return this;
+  };
   methods.max_lines = function (n) {
     if (!Number.isSafeInteger(n) || n < 1) throw new TypeError("max_lines expects a positive integer");
     __apply(this.__id, "max_lines", [n]);
@@ -7260,9 +7273,14 @@ globalThis.__gpui = (() => {
       check();
       return __clipboard_read_text();
     },
-    write_to_clipboard: (text) => {
+    read_clipboard_html: () => {
       check();
-      return __clipboard_write_text(String(text));
+      return __clipboard_read_html() ?? null;
+    },
+    write_to_clipboard: (value) => {
+      check();
+      if (value && typeof value === "object") return __clipboard_write_text(value.text, value.html ?? "");
+      return __clipboard_write_text(String(value), "");
     },
     focus_handle: () => {
       check();
@@ -7944,48 +7962,8 @@ impl ShellRuntime {
                         for index in 0..value_count {
                             value_strings.push(values.get::<String>(index)?);
                         }
-                        let number = |index: usize, name: &str| -> JsResult<f32> {
-                            value_strings
-                                .get(index)
-                                .and_then(|value| value.parse::<f32>().ok())
-                                .filter(|value| value.is_finite())
-                                .ok_or_else(|| Exception::throw_type(&ctx, name))
-                        };
-                        let text = |index: usize, name: &str| -> JsResult<String> {
-                            value_strings
-                                .get(index)
-                                .cloned()
-                                .ok_or_else(|| Exception::throw_type(&ctx, name))
-                        };
-                        let kind = match kind.as_str() {
-                            "solid" => crate::spec::BackgroundKind::Solid {
-                                color: text(0, "solid background needs a color")?,
-                            },
-                            "linear-gradient" => crate::spec::BackgroundKind::LinearGradient {
-                                angle: number(0, "gradient angle must be finite")?,
-                                from: (
-                                    text(1, "gradient needs a from color")?,
-                                    number(2, "gradient from percentage must be finite")?,
-                                ),
-                                to: (
-                                    text(3, "gradient needs a to color")?,
-                                    number(4, "gradient to percentage must be finite")?,
-                                ),
-                                color_space,
-                            },
-                            "pattern-slash" => crate::spec::BackgroundKind::PatternSlash {
-                                color: text(0, "slash pattern needs a color")?,
-                                width: number(1, "slash pattern width must be finite")?,
-                                interval: number(2, "slash pattern interval must be finite")?,
-                            },
-                            "checkerboard" => crate::spec::BackgroundKind::Checkerboard {
-                                color: text(0, "checkerboard needs a color")?,
-                                size: number(1, "checkerboard size must be finite")?,
-                            },
-                            _ => {
-                                return Err(Exception::throw_type(&ctx, "unknown Background kind"));
-                            }
-                        };
+                        let kind = crate::spec::BackgroundKind::parse(&kind, &value_strings, color_space)
+                            .map_err(|message| Exception::throw_type(&ctx, message))?;
                         Ok(upgrade(&path_runtime, &ctx)?.push_node(Component::Path {
                             fill,
                             background: crate::spec::BackgroundSpec {
@@ -8820,6 +8798,7 @@ impl ShellRuntime {
             | "reveal_offsets"
             | "scrollable"
             | "text_style"
+            | "stream_fade"
             | "max_lines"
             | "raw_html"
             | "selected"
@@ -8889,6 +8868,7 @@ impl ShellRuntime {
                     "reveal_offsets" => "reveal_offsets",
                     "scrollable" => "scrollable",
                     "text_style" => "text_style",
+                    "stream_fade" => "stream_fade",
                     "max_lines" => "max_lines",
                     "raw_html" => "raw_html",
                     "selected" => "selected",

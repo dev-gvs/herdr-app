@@ -231,6 +231,12 @@ const EXTRA_NULLARY: &[(&str, NullaryFn)] = &[
     ("font_bold", |style| style.font_bold()),
     ("font_extrabold", |style| style.font_extrabold()),
     ("font_black", |style| style.font_black()),
+    ("tabular_nums", |style| {
+        style.font_features(gpui::FontFeatures(std::sync::Arc::new(vec![(
+            "tnum".to_string(),
+            1,
+        )])))
+    }),
 ];
 
 struct StyleTable {
@@ -372,6 +378,7 @@ const EXTRA_NULLARY_DOCS: &[(&str, &str)] = &[
         "font_extrabold",
         "Sets the font weight to extra bold (800).",
     ),
+    ("tabular_nums", "Uses fixed-width digits."),
     ("font_black", "Sets the font weight to black (900)."),
 ];
 
@@ -485,6 +492,25 @@ pub fn apply_param(
         "flex_shrink" => refinement.flex_shrink(number!()),
         "flex_basis" => refinement.flex_basis(length!()),
 
+        "bg" if args.len() >= 3 => {
+            let values = args[3..]
+                .iter()
+                .map(|v| v.as_str().map(str::to_owned))
+                .collect::<ShellResult<Vec<_>>>()?;
+            let kind = crate::spec::BackgroundKind::parse(
+                args[0].as_str()?,
+                &values,
+                args[2].as_str()?.to_owned(),
+            )
+            .map_err(ShellError::runtime)?;
+            let spec = crate::spec::BackgroundSpec {
+                kind,
+                opacity: args[1].as_f32()?,
+            };
+            refinement.bg(spec
+                .to_background()
+                .ok_or_else(|| ShellError::runtime("invalid background color"))?)
+        }
         "bg" => refinement.bg(color!()),
         "text_color" => refinement.text_color(color!()),
         "text_bg" => refinement.text_bg(color!()),
@@ -718,6 +744,41 @@ mod tests {
             apply_nullary(index, StyleRefinement::default()),
             StyleRefinement::default()
         );
+    }
+
+    #[test]
+    fn tabular_nums_enables_fixed_width_digits() {
+        let style = apply_nullary(
+            nullary_index("tabular_nums").unwrap(),
+            StyleRefinement::default(),
+        );
+        assert_eq!(
+            style.text.font_features.unwrap().0.as_slice(),
+            &[("tnum".to_string(), 1)]
+        );
+    }
+
+    #[test]
+    fn bg_gradient_preserves_angle_stops_and_opacity() {
+        let args = [
+            "linear-gradient",
+            "srgb",
+            "45",
+            "#ff0000",
+            "0",
+            "#0000ff",
+            "1",
+        ];
+        let mut args: Vec<_> = args.into_iter().map(|s| Bridged::Str(s.into())).collect();
+        args.insert(1, Bridged::Number(0.5));
+        let style = apply_param("bg", &args, StyleRefinement::default()).unwrap();
+        let expected = gpui::linear_gradient(
+            45.,
+            gpui::linear_color_stop(gpui::rgb(0xff0000), 0.),
+            gpui::linear_color_stop(gpui::rgb(0x0000ff), 1.),
+        )
+        .opacity(0.5);
+        assert_eq!(style.background, Some(expected.into()));
     }
 
     #[test]

@@ -326,6 +326,7 @@ struct Behavior {
     /// HERDR: `on_selection_change(handler)` on a TextView.
     on_selection_change: Option<CallbackId>,
     on_task_toggle: Option<CallbackId>,
+    stream_fade: Option<gpui_base::TextViewMotion>,
     max_lines: Option<usize>,
     /// HERDR: `highlight_range(start, end, color)` on a TextView, in UTF-16
     /// offsets of its Markdown source.
@@ -1452,6 +1453,9 @@ fn materialize_text_view(
         if let Some(range) = utf16_range_to_bytes(&source_text, start..end) {
             view = view.highlight_source_range(range, color);
         }
+    }
+    if let Some(motion) = &behavior.stream_fade {
+        view = view.motion(motion.clone());
     }
     if let Some(n) = behavior.max_lines {
         view = view.max_lines(n);
@@ -4171,6 +4175,7 @@ fn apply_behavior(behavior: &mut Behavior, name: &str, args: &[Bridged]) {
             _ => tracing::warn!("highlight_range(start, end, color) ignored: bad offsets"),
         },
         "scrollable" => behavior.text_scrollable = Some(flag.unwrap_or(true)),
+        "stream_fade" => behavior.stream_fade = text_view::stream_fade(&args),
         "max_lines" => {
             if let [Bridged::Number(n)] = args {
                 behavior.max_lines = Some(*n as usize);
