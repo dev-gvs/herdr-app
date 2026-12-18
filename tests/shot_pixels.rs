@@ -252,6 +252,7 @@ fn headless() {
         gpui_platform::current_headless_renderer,
     );
     markdown_selection_pixels(&mut cx);
+    chip_baseline_pixels(&mut cx);
     let mut model_slot = None;
     let capture_window = cx
         .open_window(size(px(64.), px(48.)), |window, cx| {
@@ -281,6 +282,43 @@ fn headless() {
         cx.update_window(window.into(), |_, window, cx| check(window, cx))
             .unwrap();
     }
+}
+
+#[cfg(not(windows))]
+fn chip_baseline_pixels(cx: &mut HeadlessAppContext) {
+    // The shell generates editor declarations alongside the loaded script.
+    let root = std::env::temp_dir().join(format!("herdr-chip-baseline-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(
+        root.join("main.js"),
+        include_str!("fixtures/chip-baseline/main.js"),
+    )
+    .unwrap();
+    let window = cx
+        .open_window(size(px(300.), px(80.)), |window, cx| {
+            herdr_shell::init(cx);
+            let runtime = herdr_shell::ShellRuntime::new(cx).unwrap();
+            runtime.try_load(&root, window, cx).unwrap()
+        })
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+        let image = window.render_to_image().unwrap();
+        // Compare the same letters so the test is independent of the system font.
+        let bottom = |chip: bool| {
+            image
+                .enumerate_pixels()
+                .filter(|(_, _, p)| p[0] < 128 && (p[1] > 192) == chip)
+                .map(|(_, y, _)| y)
+                .max()
+                .expect("expected both black prose and a green chip")
+        };
+        let prose = bottom(false);
+        let chip = bottom(true);
+        assert!(prose.abs_diff(chip) <= 1, "prose {prose}, chip {chip}");
+    })
+    .unwrap();
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[cfg(not(windows))]

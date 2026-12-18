@@ -207,7 +207,7 @@ pub(super) fn decorate(view: TextView, chips: Vec<Vec<super::Bridged>>) -> TextV
             )
         })
         .collect();
-    view.link_chips(matches, move |ix, label| {
+    view.link_chips_with_context(matches, move |ix, label, context, window| {
         let args = &chips[ix];
         let radius = args.get(7).and_then(|v| v.as_f32().ok()).unwrap_or(0.);
         let pad_x = args.get(8).and_then(|v| v.as_f32().ok()).unwrap_or(0.);
@@ -218,10 +218,27 @@ pub(super) fn decorate(view: TextView, chips: Vec<Vec<super::Bridged>>) -> TextV
             .get(12)
             .map(|v| !matches!(v, super::Bridged::Bool(false)))
             .unwrap_or(true);
+        let mut style = context.text_style().clone();
+        if let Some(weight) = weight {
+            style.font_weight = gpui::FontWeight(weight);
+        }
+        let em = context.font_size();
+        let line = window.text_system().shape_line(
+            label.clone(),
+            em,
+            &[style.to_run(label.len())],
+            None,
+        );
+        // Snap the inset, not the compact line height, to keep both baselines
+        // on the same device pixel when the two line heights differ by an odd pixel.
+        let body = window.pixel_snap(style.line_height.to_pixels(style.font_size, context.rem_size()));
+        let height = body - window.pixel_snap((body - em * 1.2) / 2.) * 2.;
+        let mut box_height = height;
+        let center_to_baseline = (line.ascent - line.descent) / 2.;
         let mut pill = div()
             .flex()
             .items_center()
-            .line_height(gpui::relative(1.2))
+            .line_height(height)
             .gap(px(gap));
         if radius > 0. {
             pill = pill.rounded(px(radius));
@@ -229,13 +246,12 @@ pub(super) fn decorate(view: TextView, chips: Vec<Vec<super::Bridged>>) -> TextV
         if pad_x > 0. {
             pill = pill.px(px(pad_x));
         }
-        if let Some(weight) = weight {
-            pill = pill.font_weight(gpui::FontWeight(weight));
-        }
+        pill = pill.font_weight(style.font_weight);
         if let Ok(color) = args[4].as_color() {
             pill = pill.bg(color);
         }
         if let Ok(color) = args[5].as_color() {
+            box_height += px(2.);
             pill = pill.border_1().border_color(color);
         }
         if let Ok(color) = args[6].as_color() {
@@ -244,15 +260,25 @@ pub(super) fn decorate(view: TextView, chips: Vec<Vec<super::Bridged>>) -> TextV
         if let Ok(path) = args[2].as_str()
             && local_path(path)
         {
+            box_height += (px(icon_size) - height).max(px(0.));
+            // Only the icon extends an eighth of an em below the text baseline.
+            let offset = center_to_baseline + em * 0.125 - px(icon_size) / 2.;
             let key = crate::AppAssets::cache_key(path);
             if path.ends_with(".svg")
                 && let Ok(color) = args[3].as_color()
             {
-                pill = pill.child(gpui::svg().path(key).size(px(icon_size)).text_color(color));
+                pill = pill.child(
+                    gpui::svg()
+                        .path(key)
+                        .size(px(icon_size))
+                        .top(offset)
+                        .text_color(color),
+                );
             } else {
                 pill = pill.child(
                     gpui::img(ImageSource::Resource(gpui::Resource::Embedded(key)))
                         .size(px(icon_size))
+                        .top(offset)
                         .rounded(px(2.)),
                 );
             }
@@ -263,6 +289,7 @@ pub(super) fn decorate(view: TextView, chips: Vec<Vec<super::Bridged>>) -> TextV
             label.into_any_element()
         };
         gpui_base::InlineElement::new(pill.child(content))
+            .with_baseline(box_height / 2. + center_to_baseline)
     })
 }
 
