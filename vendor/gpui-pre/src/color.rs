@@ -747,6 +747,7 @@ pub(crate) enum BackgroundTag {
     LinearGradient = 1,
     PatternSlash = 2,
     Checkerboard = 3,
+    Glass = 4,
 }
 
 /// A color space for color interpolation.
@@ -789,6 +790,7 @@ pub struct Background {
 impl std::fmt::Debug for Background {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self.tag {
+            BackgroundTag::Glass => write!(f, "Glass({:?})", self.solid),
             BackgroundTag::Solid => write!(f, "Solid({:?})", self.solid),
             BackgroundTag::LinearGradient => write!(
                 f,
@@ -908,6 +910,25 @@ impl LinearColorStop {
 }
 
 impl Background {
+    /// Other renderers can use the tint alone when sampling the backdrop is unavailable.
+    pub fn glass(tint: Hsla, blur: f32, saturation: f32, grain: f32) -> Self {
+        Self {
+            tag: BackgroundTag::Glass,
+            solid: tint,
+            gradient_angle_or_pattern_height: blur,
+            colors: [
+                linear_color_stop(tint, saturation),
+                linear_color_stop(tint, grain),
+            ],
+            ..Default::default()
+        }
+    }
+
+    /// HERDR: Glass requires reading earlier layers before later opaque quads cover them.
+    pub fn is_glass(&self) -> bool {
+        self.tag == BackgroundTag::Glass
+    }
+
     /// Returns the solid color if this is a solid background, None otherwise.
     pub fn as_solid(&self) -> Option<Hsla> {
         if self.tag == BackgroundTag::Solid {
@@ -939,6 +960,7 @@ impl Background {
     /// Returns whether the background color is transparent.
     pub fn is_transparent(&self) -> bool {
         match self.tag {
+            BackgroundTag::Glass => false,
             BackgroundTag::Solid => self.solid.is_transparent(),
             BackgroundTag::LinearGradient => self.colors.iter().all(|c| c.color.is_transparent()),
             BackgroundTag::PatternSlash => self.solid.is_transparent(),
