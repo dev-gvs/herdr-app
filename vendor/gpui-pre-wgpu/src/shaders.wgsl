@@ -599,29 +599,56 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
     return shade_quad(input, input.background_color0);
 }
 
+// HERDR: Mirror at the visible surface edges so adjacent panels cannot bleed into the glass.
+fn glass_sample(pos: vec2<f32>, lo: vec2<f32>, hi: vec2<f32>) -> vec3<f32> {
+    let size = max(hi - lo, vec2<f32>(1.0));
+    let mirrored = hi - abs(fract((pos - lo) / (2.0 * size)) * (2.0 * size) - size);
+    let uv = clamp(mirrored, lo + 0.5, hi - 0.5) / globals.viewport_size;
+    return textureSampleLevel(t_sprite, s_sprite, uv, 0.0).rgb;
+}
+
+fn gaussian(input: QuadVarying, axis: vec2<f32>) -> vec3<f32> {
+    let quad = load_quad(input.quad_id);
+    let lo = max(max(quad.bounds.origin, quad.content_mask.origin), vec2<f32>(0.0));
+    let hi = min(min(quad.bounds.origin + quad.bounds.size,
+        quad.content_mask.origin + quad.content_mask.size), globals.viewport_size);
+    let sigma = quad.background.gradient_angle_or_pattern_height;
+    let pos = input.position.xy;
+    var sum = glass_sample(pos, lo, hi);
+    var total = 1.0;
+    // Linear filtering combines adjacent Gaussian weights in one texture fetch.
+    let limit = min(ceil(3.0 * sigma), 384.0);
+    for (var i = 1.0; i <= limit; i += 2.0) {
+        let d = vec2<f32>(i, i + 1.0) / max(sigma, 0.125);
+        let weights = exp(-0.5 * d * d);
+        let w = weights.x + weights.y;
+        let offset = axis * (i + weights.y / w);
+        sum += w * (glass_sample(pos - offset, lo, hi) + glass_sample(pos + offset, lo, hi));
+        total += 2.0 * w;
+    }
+    return sum / total;
+}
+
+@fragment
+fn fs_glass_horizontal(input: QuadVarying) -> @location(0) vec4<f32> {
+    return vec4<f32>(gaussian(input, vec2<f32>(1.0, 0.0)), 1.0);
+}
+
 @fragment
 fn fs_glass(input: QuadVarying) -> @location(0) vec4<f32> {
     let quad = load_quad(input.quad_id);
     let tint = input.background_color0;
-    let pos = input.position.xy;
-    let radius = quad.background.gradient_angle_or_pattern_height;
-    let saturation = quad.background.colors[0].percentage;
+    let backdrop = gaussian(input, vec2<f32>(0.0, 1.0));
+    let gray = dot(backdrop, vec3<f32>(0.213, 0.715, 0.072));
+    let saturated = saturate(mix(vec3<f32>(gray), backdrop, quad.background.colors[0].percentage));
+    var rgb = mix(saturated, tint.rgb, tint.a);
     let grain = quad.background.colors[1].percentage;
-    let noise = fract(52.982 * fract(dot(floor(pos), vec2<f32>(0.06711056, 0.00583715))));
-    var sum = vec3<f32>(0.0);
-    // A rotated disk avoids a visible grid around high-contrast text.
-    var direction = vec2<f32>(cos(noise * 6.283), sin(noise * 6.283));
-    for (var i = 0; i < 32; i++) {
-        let offset = direction * radius * sqrt(-2.0 * log(1.0 - (f32(i) + 0.5) / 32.0));
-        let uv = clamp((pos + offset) / globals.viewport_size, vec2<f32>(0.0), vec2<f32>(1.0));
-        sum += textureSampleLevel(t_sprite, s_sprite, uv, 0.0).rgb;
-        direction = mat2x2<f32>(-0.73737, 0.67549, -0.67549, -0.73737) * direction;
+    if (grain > 0.0) {
+        let p = vec2<u32>(input.position.xy);
+        var hash = (p.x + 65537u * p.y) * 2654435769u;
+        hash = (hash ^ (hash >> 16u)) * 2246822519u;
+        rgb += vec3<f32>((f32(hash >> 16u) / 65535.0 - 0.5) * grain);
     }
-    let backdrop = sum / 32.0;
-    let gray = dot(backdrop, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let saturated = mix(vec3<f32>(gray), backdrop, saturation);
-    let highlight = 0.08 * (1.0 - smoothstep(0.0, 1.5, pos.y - quad.bounds.origin.y));
-    let rgb = mix(saturated, tint.rgb, tint.a) + vec3<f32>((noise - 0.5) * grain + highlight);
     return shade_quad(input, vec4<f32>(rgb, 1.0));
 }
 
