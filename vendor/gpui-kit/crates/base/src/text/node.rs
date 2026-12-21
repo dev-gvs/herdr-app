@@ -2207,6 +2207,7 @@ struct TableColumnWidths {
     inline_code: HighlightStyle,
     /// Maxima from ordinary text only. Custom cells may shrink after an update.
     widths: Vec<f32>,
+    word_widths: Vec<f32>,
     custom_cells: Vec<(usize, usize)>,
 }
 
@@ -3616,6 +3617,7 @@ const CELL_BORDER_PX: f32 = 1.0; // border_r_1 drawn by every column but the las
 /// shaped with the runs the cell renders with, plus the cell's padding and
 /// border. Never capped: a cap would clip overflowing text *and* leave it
 /// outside the scrollable width, making it unreachable.
+#[cfg(test)]
 fn measure_table_columns(
     table: &Table,
     col_count: usize,
@@ -3623,6 +3625,16 @@ fn measure_table_columns(
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<f32> {
+    table_widths(table, col_count, node_cx, window, cx).0
+}
+
+fn table_widths(
+    table: &Table,
+    col_count: usize,
+    node_cx: &NodeContext,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Vec<f32>, Vec<f32>) {
     let text_styles = TableTextStyles::new(&node_cx.style, window);
     let rem_size = window.rem_size();
     let mono_family = cx.theme().tokens.typography.mono;
@@ -3641,7 +3653,7 @@ fn measure_table_columns(
             .cloned()
     });
     let measured = cached.unwrap_or_else(|| {
-        let (widths, custom_cells) =
+        let (widths, word_widths, custom_cells) =
             measure_table_text_columns(table, col_count, &text_styles, node_cx, window, cx);
         let measured = Arc::new(TableColumnWidths {
             text_system: text_system_id(window),
@@ -3650,6 +3662,7 @@ fn measure_table_columns(
             mono_family,
             inline_code,
             widths,
+            word_widths,
             custom_cells,
         });
         if let Ok(mut cache) = table.column_widths_cache.0.lock() {
@@ -3662,6 +3675,7 @@ fn measure_table_columns(
     // unchanged. Keep callbacks outside the cache lock and do not retain their
     // widths: a loaded image or a plugin can get narrower as well as wider.
     let mut col_w = measured.widths.clone();
+    let mut words = measured.word_widths.clone();
     for &(row_ix, ix) in &measured.custom_cells {
         let cell = &table.children[row_ix].children[ix];
         let items = cell.children.inline_flow_items(None, &[], &[], node_cx, cx);
@@ -3674,9 +3688,10 @@ fn measure_table_columns(
         } else {
             0.
         };
+        words[ix] = words[ix].max(f32::from(width));
         col_w[ix] = col_w[ix].max(f32::from(width) + CELL_PAD_PX + border);
     }
-    col_w
+    (col_w, words)
 }
 
 // The first measurement still visits all ordinary cells. This cache avoids
@@ -3688,8 +3703,9 @@ fn measure_table_text_columns(
     node_cx: &NodeContext,
     window: &mut Window,
     cx: &mut App,
-) -> (Vec<f32>, Vec<(usize, usize)>) {
+) -> (Vec<f32>, Vec<f32>, Vec<(usize, usize)>) {
     let mut col_w = vec![CELL_MIN_PX; col_count];
+    let mut words = vec![0_f32; col_count];
     let mut custom_cells = Vec::new();
     for (row_ix, row) in table.children.iter().enumerate() {
         let text_style = text_styles.row(row_ix);
@@ -3745,10 +3761,17 @@ fn measure_table_text_columns(
                     let insets = code_insets(&highlights, font_size * scale, window.rem_size());
                     line_w += insets.left + insets.right;
                     let runs = text_runs(range.len(), text_style, &highlights);
-                    line_w += window
-                        .text_system()
-                        .layout_line(&line[range], font_size * scale, &runs, None)
-                        .width;
+                    let part = &line[range];
+                    let layout = window.text_system().layout_line(part, font_size * scale, &runs, None);
+                    line_w += layout.width;
+                    // Reuse glyph positions so a table with many words only shapes each run once.
+                    let mut start = 0;
+                    for (end, _) in unicode_linebreak::linebreaks(part) {
+                        let word_end = start + part[start..end].trim_end().len();
+                        let width = (layout.x_for_index(word_end) - layout.x_for_index(start)).abs();
+                        words[ix] = words[ix].max(f32::from(width + insets.left + insets.right));
+                        start = end;
+                    }
                 }
                 w = w.max(f32::from(line_w));
             }
@@ -3762,7 +3785,7 @@ fn measure_table_text_columns(
             *slot = slot.max(w + CELL_PAD_PX + border);
         }
     }
-    (col_w, custom_cells)
+    (col_w, words, custom_cells)
 }
 
 impl Paragraph {
@@ -4071,10 +4094,14 @@ impl BlockNode {
             } => {
                 let body = body_font_size(node_cx, window);
                 // Reserve the same gutter for siblings across an ordinal-width boundary.
-                let indent = if let Some(space) = node_cx.style.list_style().padding.right {
-                    let gap = space.to_pixels(body.into(), window.rem_size());
-                    let digits = if marker_digits == 0 { 0 } else { marker_digits + 1 };
-                    px(20.).max(body * (digits as f32 * 0.57) + gap * 2.)
+                let styled = node_cx.style.list_style().padding.right.is_some();
+                let indent = if styled && marker_digits == 0 {
+                    px(20.)
+                } else if styled {
+                    let marker = if marker_digits > 1 { "0".repeat(marker_digits + 2) } else { "0. ".into() };
+                    let runs = text_runs(marker.len(), &window.text_style(), &[]);
+                    let measured = window.text_system().layout_line(&marker, body, &runs, None).width;
+                    px(20.).max(measured)
                 } else if marker_digits > 1 {
                     (body * 1.4).max(body * (marker_digits as f32 + 1.) * 0.6)
                 } else {
@@ -4095,7 +4122,7 @@ impl BlockNode {
                     .w_full()
                     .min_w_0()
                     // Items breathe a little apart, less than paragraphs do.
-                    .when(ix > 0, |this| this.pt(body * 0.25))
+                    .when(ix > 0, |this| this.pt(if styled { px(4.) } else { body * 0.25 }))
                     .when(*spread, |this| this.child(div()))
                     .children({
                         let mut items: Vec<Div> = Vec::with_capacity(children.len());
@@ -4289,7 +4316,7 @@ impl BlockNode {
             .map(|row| row.children.len())
             .max()
             .unwrap_or(0);
-        let col_w = measure_table_columns(table, col_count, node_cx, window, cx);
+        let (col_w, words) = table_widths(table, col_count, node_cx, window, cx);
         let scroll = matches!(style.table().overflow.x, Some(Overflow::Scroll));
         let nowrap = style.table_cell().text.white_space == Some(WhiteSpace::Nowrap);
         let rem_size = window.rem_size();
@@ -4312,6 +4339,8 @@ impl BlockNode {
                     .min(style.table_cell_max_width.map_or(f32::INFINITY, f32::from)) + divider;
                 let floor = if scroll && nowrap {
                     w
+                } else if scroll && style.flush_table() {
+                    (words[ix] + padding + divider).min(w)
                 } else if scroll {
                     (w / CELL_WRAP_MAX_LINES)
                         .clamp(CELL_WRAP_MIN_PX, CELL_WRAP_MAX_PX)

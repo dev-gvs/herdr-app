@@ -1702,6 +1702,10 @@ pub fn init(cx: &mut App) {
 
 /// Maps the theme onto the tokens mods read through `cx.theme().colors`.
 pub fn apply_theme(cx: &mut App) {
+    let settings = crate::settings::get();
+    // RGB subpixel fringes stand out against translucent chat surfaces.
+    let t3 = settings.theme.starts_with("t3-") && crate::settings::SHIPPED_THEMES.contains(&settings.theme.as_str());
+    cx.set_text_rendering_mode(if t3 { gpui::TextRenderingMode::Grayscale } else { gpui::TextRenderingMode::PlatformDefault });
     let t = crate::settings::theme();
     let g = |k: &str| t.get(k).cloned().unwrap_or_default();
     let palette = json!({
