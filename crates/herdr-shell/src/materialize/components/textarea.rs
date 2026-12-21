@@ -50,6 +50,7 @@ pub(in crate::materialize) fn textarea(
         .flex()
         .items_start()
         .w_full()
+        .overflow_hidden()
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             focus_target.update(cx, |state, cx| state.focus(window, cx));
         });
