@@ -48,7 +48,7 @@
     "accent_foreground": "#ffffff",
     "solid": "#f5f5f5",
     "solid_foreground": "#000000",
-    "fence": "#090909",
+    "fence": "#ffffff09",
     "selection": "#b4cbff40",
     "info": "#50a2ff"
   }

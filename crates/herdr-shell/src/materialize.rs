@@ -1372,7 +1372,8 @@ fn rich_text_style(mut style: TextViewStyle, args: Option<&[Bridged]>) -> TextVi
         (flush, outer, vertical),
         (Bridged::Bool(true), Bridged::Bool(false), Bridged::Bool(false))
     ) {
-        head = head.font_weight(gpui::FontWeight::SEMIBOLD).py(px(1.6));
+        let extra = cell_py.as_f32().ok().map_or(1.6, |py| py * (0.10 / 0.45));
+        head = head.font_weight(gpui::FontWeight::SEMIBOLD).py(px(extra));
     }
     if matches!(header_bg, Bridged::Str(s) if s == "transparent") {
         head = head.bg(gpui::transparent_black());
