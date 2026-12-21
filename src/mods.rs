@@ -1704,8 +1704,7 @@ pub fn init(cx: &mut App) {
 pub fn apply_theme(cx: &mut App) {
     let settings = crate::settings::get();
     // RGB subpixel fringes stand out against translucent chat surfaces.
-    let t3 = settings.theme.starts_with("t3-") && crate::settings::SHIPPED_THEMES.contains(&settings.theme.as_str());
-    cx.set_text_rendering_mode(if t3 { gpui::TextRenderingMode::Grayscale } else { gpui::TextRenderingMode::PlatformDefault });
+    cx.set_text_rendering_mode(gpui::TextRenderingMode::Grayscale);
     let t = crate::settings::theme();
     let g = |k: &str| t.get(k).cloned().unwrap_or_default();
     let palette = json!({
@@ -1722,8 +1721,10 @@ pub fn apply_theme(cx: &mut App) {
     match serde_json::from_value::<gpui_base::ColorTokens>(palette) {
         Ok(colors) => {
             let theme = gpui_base::Theme::global_mut(cx);
-            theme.appearance = if crate::settings::get().dark { gpui_base::ThemeAppearance::Dark } else { gpui_base::ThemeAppearance::Light };
+            theme.appearance = if settings.dark { gpui_base::ThemeAppearance::Dark } else { gpui_base::ThemeAppearance::Light };
             theme.tokens.colors = colors;
+            theme.tokens.typography.mono = settings.font_family.clone().into();
+            theme.tokens.typography.sans = settings.ui_font_family.clone().into();
         }
         Err(e) => tracing::error!("theme did not map onto mod tokens: {e}"),
     }
