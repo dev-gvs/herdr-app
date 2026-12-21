@@ -519,6 +519,26 @@ fn push_merged(
     paragraph.push(node);
 }
 
+fn web_chip_prefix(url: &str, label: &str) -> usize {
+    let scheme = |s: &str| {
+        ["https://", "http://"].iter().find_map(|prefix| {
+            s.get(..prefix.len())
+                .filter(|head| head.eq_ignore_ascii_case(prefix))
+                .map(str::len)
+        })
+    };
+    if scheme(url).is_none() {
+        return label.len();
+    }
+    let lead = scheme(label).unwrap_or_else(|| label.chars().next().map_or(0, char::len_utf8));
+    let rest = &label[lead..];
+    if rest.contains(char::is_whitespace) || rest.encode_utf16().take(17).count() > 16 {
+        lead
+    } else {
+        label.len()
+    }
+}
+
 /// Parse `children` and apply `mark` across each emitted text run.
 ///
 /// Nested child marks are kept and shifted to match the combined text for the
@@ -617,19 +637,54 @@ fn merge_children_with_mark(
             })
             .max_by_key(|(_, (exact, key))| (*exact, key.len()))
     {
+        // An inline object cannot wrap. Keep only the favicon and its lead
+        // together so the remaining link uses normal selection and line breaking.
+        let lead = web_chip_prefix(&link.url, &merged_text);
+        let tail = merged_text.split_off(lead);
         let mut chip = crate::MarkdownNode::new("herdr-link", ix)
             .text(merged_text.clone())
-            .markdown(merged_text.clone());
+            .markdown(merged_text);
         if let (Some(first), Some(last)) = (
             children.first().and_then(Node::position),
             children.last().and_then(Node::position),
         ) {
-            chip.set_span(Some(Span {
-                start: cx.offset + first.start.offset,
-                end: cx.offset + last.end.offset,
-            }));
+            let start = cx.offset + first.start.offset;
+            let end = merged_source_segments
+                .iter()
+                .find(|s| s.rendered.end >= lead)
+                .map(|s| {
+                    if s.linear {
+                        s.source.start + lead.saturating_sub(s.rendered.start)
+                    } else {
+                        s.source.end
+                    }
+                })
+                .unwrap_or(cx.offset + last.end.offset);
+            chip.set_span(Some(Span { start, end }));
         }
-        paragraph.push(InlineNode::custom(chip).marks(vec![(0..merged_text.len(), mark)]));
+        paragraph.push(InlineNode::custom(chip).marks(vec![(0..lead, mark.clone())]));
+        if !tail.is_empty() {
+            merged_marks.retain_mut(|(range, _)| {
+                if range.end <= lead {
+                    return false;
+                }
+                range.start = range.start.saturating_sub(lead);
+                range.end -= lead;
+                true
+            });
+            merged_source_segments.retain_mut(|segment| {
+                if segment.rendered.end <= lead {
+                    return false;
+                }
+                if segment.linear {
+                    segment.source.start += lead.saturating_sub(segment.rendered.start);
+                }
+                segment.rendered.start = segment.rendered.start.saturating_sub(lead);
+                segment.rendered.end -= lead;
+                true
+            });
+            push_merged(paragraph, tail, merged_marks, merged_source_segments, mark);
+        }
         return text;
     }
     push_merged(
@@ -3233,4 +3288,14 @@ mod tests {
             })
         );
     }
+}
+
+#[test]
+fn web_chips_allow_long_labels_to_wrap() {
+    let url = "https://example.org/abcdefghijklmnopqrstuvwxyz";
+    assert_eq!(web_chip_prefix(url, url), 8);
+    assert_eq!(web_chip_prefix(url, "HTTP://example.org/long-link"), 7);
+    assert_eq!(web_chip_prefix(url, "PR#12"), 5);
+    assert_eq!(web_chip_prefix(url, "🦀 Rust documentation"), 4);
+    assert_eq!(web_chip_prefix("herdr-file://x", "my file"), 7);
 }
