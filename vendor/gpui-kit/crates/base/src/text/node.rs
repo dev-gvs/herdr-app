@@ -4071,7 +4071,11 @@ impl BlockNode {
             } => {
                 let body = body_font_size(node_cx, window);
                 // Reserve the same gutter for siblings across an ordinal-width boundary.
-                let indent = if marker_digits > 1 {
+                let indent = if let Some(space) = node_cx.style.list_style().padding.right {
+                    let gap = space.to_pixels(body.into(), window.rem_size());
+                    let digits = if marker_digits == 0 { 0 } else { marker_digits + 1 };
+                    px(20.).max(body * (digits as f32 * 0.57) + gap * 2.)
+                } else if marker_digits > 1 {
                     (body * 1.4).max(body * (marker_digits as f32 + 1.) * 0.6)
                 } else {
                     body * 1.4

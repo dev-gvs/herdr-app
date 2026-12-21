@@ -1342,7 +1342,7 @@ fn rich_text_style(mut style: TextViewStyle, args: Option<&[Bridged]>) -> TextVi
         quote = quote.bg(v);
     }
     if let Ok(v) = marker.as_color() {
-        style = style.with_list_style(StyleRefinement::default().text_color(v));
+        style = style.with_list_style(StyleRefinement::default().pr(px(4.)).text_color(v));
     }
     if matches!(scroll, Bridged::Bool(true)) {
         let mut table = StyleRefinement::default();
@@ -1396,7 +1396,7 @@ fn rich_text_style(mut style: TextViewStyle, args: Option<&[Bridged]>) -> TextVi
         };
         let mut h = StyleRefinement::default();
         if let Ok(v) = size.as_f32() {
-            h = h.text_size(px(v));
+            h = h.text_size(px(v)).line_height(gpui::relative(1.3));
         }
         if let Ok(v) = color.as_color() {
             h = h.text_color(v);

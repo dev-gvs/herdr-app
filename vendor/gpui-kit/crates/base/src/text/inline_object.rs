@@ -41,6 +41,8 @@ impl InlineMetrics {
 #[derive(Clone)]
 pub(super) struct MeasuredInlineObject {
     pub metrics: InlineMetrics,
+    shrink: bool,
+    constrained: bool,
     content: Option<Rc<RefCell<Option<AnyElement>>>>,
     text: SharedString,
     font_size: Pixels,
@@ -74,6 +76,8 @@ impl MeasuredInlineObject {
         };
         let mut result = Self {
             metrics: fallback,
+            shrink: false,
+            constrained: false,
             content: None,
             text,
             font_size,
@@ -98,6 +102,7 @@ impl MeasuredInlineObject {
             };
             if metrics.is_valid() {
                 result.metrics = metrics;
+                result.shrink = presentation.shrink;
                 result.content = Some(Rc::new(RefCell::new(Some(element))));
             }
         }
@@ -105,9 +110,12 @@ impl MeasuredInlineObject {
     }
 
     pub fn fit_text(mut self, width: Option<Pixels>) -> Self {
-        // GPUI has no general subtree scale. Only our own plain-text fallback
-        // can be proportionally fitted; custom elements retain their real size.
-        if self.content.is_none() {
+        if self.shrink {
+            if let Some(width) = width.filter(|w| *w < self.metrics.size.width) {
+                self.metrics.size.width = width.max(Pixels::ZERO);
+                self.constrained = true;
+            }
+        } else if self.content.is_none() {
             let scale = width.map_or(1., |width| {
                 (width.max(Pixels::ZERO) / self.metrics.size.width).min(1.)
             });
@@ -128,7 +136,7 @@ impl MeasuredInlineObject {
                     .borrow_mut()
                     .take()
                     .expect("inline element painted once per frame"),
-                true,
+                !self.constrained,
             );
         }
         let text = StyledText::new(self.text.clone())

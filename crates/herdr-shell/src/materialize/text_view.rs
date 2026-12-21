@@ -194,7 +194,7 @@ fn local_path(path: &str) -> bool {
 }
 
 pub(super) fn decorate(view: TextView, chips: Vec<Vec<super::Bridged>>) -> TextView {
-    use gpui::{InteractiveElement, IntoElement, ParentElement, Styled, div, px};
+    use gpui::{InteractiveElement, ParentElement, Styled, div, px};
     let matches = chips
         .iter()
         .map(|args| {
@@ -266,6 +266,10 @@ pub(super) fn decorate(view: TextView, chips: Vec<Vec<super::Bridged>>) -> TextV
         if let Ok(path) = args[2].as_str()
             && local_path(path)
         {
+            let key = args[0].as_str().or_else(|_| args[1].as_str()).unwrap_or_default();
+            if key.starts_with("https://") || key.starts_with("http://") {
+                pill = pill.pl(em * 0.25);
+            }
             box_height += (px(icon_size) - height).max(px(0.));
             // Only the icon extends an eighth of an em below the text baseline.
             let offset = center_to_baseline + em * 0.125 - px(icon_size) / 2.;
@@ -277,6 +281,7 @@ pub(super) fn decorate(view: TextView, chips: Vec<Vec<super::Bridged>>) -> TextV
                     gpui::svg()
                         .path(key)
                         .size(px(icon_size))
+                        .flex_none()
                         .top(offset)
                         .text_color(color),
                 );
@@ -284,17 +289,18 @@ pub(super) fn decorate(view: TextView, chips: Vec<Vec<super::Bridged>>) -> TextV
                 pill = pill.child(
                     gpui::img(ImageSource::Resource(gpui::Resource::Embedded(key)))
                         .size(px(icon_size))
+                        .flex_none()
                         .top(offset)
                         .rounded(px(2.)),
                 );
             }
         }
-        let content = if underline_hover {
-            div().hover(|s| s.underline()).child(label).into_any_element()
-        } else {
-            label.into_any_element()
-        };
-        gpui_base::InlineElement::new(pill.child(content))
+        let mut content = div().min_w_0().truncate().child(label);
+        if underline_hover {
+            content = content.hover(|s| s.underline());
+        }
+        gpui_base::InlineElement::new(pill.overflow_hidden().child(content))
+            .shrink_to_line()
             .with_baseline(box_height / 2. + center_to_baseline)
     })
 }

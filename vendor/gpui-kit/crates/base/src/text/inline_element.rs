@@ -7,6 +7,7 @@ use gpui::{AnyElement, IntoElement, Pixels, TextStyle};
 /// elements keep their actual size; constrain them with GPUI styles as needed.
 pub struct InlineElement {
     pub(crate) element: AnyElement,
+    pub(crate) shrink: bool,
     pub(crate) baseline: Option<Pixels>,
 }
 
@@ -14,8 +15,15 @@ impl InlineElement {
     pub fn new(element: impl IntoElement) -> Self {
         Self {
             element: element.into_any_element(),
+            shrink: false,
             baseline: None,
         }
+    }
+
+    /// Allow a single-line element to ellipsize within the paragraph width.
+    pub fn shrink_to_line(mut self) -> Self {
+        self.shrink = true;
+        self
     }
 
     /// Distance from the top edge to the alphabetic baseline, in logical pixels.
