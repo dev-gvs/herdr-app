@@ -482,7 +482,8 @@ layout's look and a block can differ:
 - `themes/<name>.json`: `{ "background", "foreground", "selection",
   "cursor"?, "ansi": [16 colors], "colors"?: {...} }`, all `#rrggbb`; panel
   colors are derived from these, `colors` overrides them. Herdr ships
-  `atom-one-dark` and the `t3-code-dark` / `t3-code-light` pair. Use
+  `atom-one-dark` and dark/light pairs for `t3-code`, `t3-chat`, `t3-grove`,
+  `t3-ocean`, `t3-ember`, and `t3-iris`. Append `-dark` or `-light` to each name. Use
   `"theme": {"dark":"t3-code-dark","light":"t3-code-light"}` to follow appearance.
   The original unedited Atom One Dark and Win98 theme files
   are upgraded to readable terminal colors; edited theme files are kept.

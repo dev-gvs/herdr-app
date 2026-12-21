@@ -203,6 +203,13 @@
       "files": [
         "LICENSE"
       ]
+    },
+    {
+      "name": "T3 Code theme palettes",
+      "source": "Adapted from https://github.com/pingdotgg/t3code/tree/3d6064f98/packages/shared/src (MIT).",
+      "files": [
+        "licenses/T3-Tools.txt"
+      ]
     }
   ]
 }

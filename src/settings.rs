@@ -94,13 +94,23 @@ fn preset(name: &str) -> Option<&'static Palette> {
 }
 
 /// The shipped theme files (defaults/themes), written to `themes/` when missing.
-const THEMES: &[(&str, &str)] = &[
-    ("atom-one-dark", include_str!("../defaults/themes/atom-one-dark.json")),
-    ("t3-code-dark", include_str!("../defaults/themes/t3-code-dark.json")),
-    ("t3-code-light", include_str!("../defaults/themes/t3-code-light.json")),
-    ("win98", include_str!("../defaults/themes/win98.json")),
-];
-pub const SHIPPED_THEMES: &[&str] = &["atom-one-dark", "t3-code-dark", "t3-code-light", "win98"];
+macro_rules! shipped_themes {
+    ($($name:literal),+ $(,)?) => {
+        const THEMES: &[(&str, &str)] = &[$(($name, include_str!(concat!("../defaults/themes/", $name, ".json")))),+];
+        pub const SHIPPED_THEMES: &[&str] = &[$($name),+];
+    };
+}
+
+shipped_themes!(
+    "atom-one-dark",
+    "t3-chat-dark", "t3-chat-light",
+    "t3-code-dark", "t3-code-light",
+    "t3-ember-dark", "t3-ember-light",
+    "t3-grove-dark", "t3-grove-light",
+    "t3-iris-dark", "t3-iris-light",
+    "t3-ocean-dark", "t3-ocean-light",
+    "win98",
+);
 
 /// `themes/<name>.json`: a palette, plus `colors` overrides like settings.json's.
 #[derive(Deserialize)]
@@ -235,6 +245,21 @@ fn shipped_theme_upgrades_preserve_personal_edits() {
         std::fs::remove_file(&path).unwrap();
     }
     std::fs::remove_dir(root).unwrap();
+}
+
+#[test]
+fn shipped_theme_pairs_match_their_appearance() {
+    for &(name, text) in THEMES.iter().filter(|(name, _)| name.starts_with("t3-")) {
+        let (family, mode) = name.rsplit_once('-').unwrap();
+        let (palette, overrides) = parse_theme_file(name, text).unwrap();
+        assert_eq!(is_light(palette.background), mode == "light", "{name}");
+        let other = if mode == "light" { "dark" } else { "light" };
+        assert!(SHIPPED_THEMES.contains(&format!("{family}-{other}").as_str()));
+        let colors = resolve(&palette, &overrides);
+        for role in ["message", "fence", "control", "info"] {
+            assert!(colors.contains_key(role), "{name}: {role}");
+        }
+    }
 }
 
 #[test]
