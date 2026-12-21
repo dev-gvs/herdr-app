@@ -94,6 +94,10 @@ impl Default for TextViewStyle {
 }
 
 impl TextViewStyle {
+    pub(super) fn flush_table(&self) -> bool {
+        self.table_flush_outer_padding && !self.table_outer_border && !self.table_vertical_borders
+    }
+
     pub fn with_link_underline(mut self, enabled: bool) -> Self {
         self.link_underline = if enabled { LinkUnderline::Always } else { LinkUnderline::Never };
         self

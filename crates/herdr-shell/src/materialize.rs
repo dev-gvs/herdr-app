@@ -1368,6 +1368,12 @@ fn rich_text_style(mut style: TextViewStyle, args: Option<&[Bridged]>) -> TextVi
         style = style.with_table_cell_max_width(px(v));
     }
     let mut head = StyleRefinement::default();
+    if matches!(
+        (flush, outer, vertical),
+        (Bridged::Bool(true), Bridged::Bool(false), Bridged::Bool(false))
+    ) {
+        head = head.font_weight(gpui::FontWeight::SEMIBOLD).py(px(1.6));
+    }
     if matches!(header_bg, Bridged::Str(s) if s == "transparent") {
         head = head.bg(gpui::transparent_black());
     } else if let Ok(v) = header_bg.as_color() {

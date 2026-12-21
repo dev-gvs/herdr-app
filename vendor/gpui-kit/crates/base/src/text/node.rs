@@ -4055,6 +4055,7 @@ impl BlockNode {
     fn render_list_item(
         item: &BlockNode,
         ix: usize,
+        marker_digits: usize,
         options: NodeRenderOptions,
         node_cx: &NodeContext,
         window: &mut Window,
@@ -4069,7 +4070,12 @@ impl BlockNode {
                 span,
             } => {
                 let body = body_font_size(node_cx, window);
-                let indent = body * 1.4;
+                // Reserve the same gutter for siblings across an ordinal-width boundary.
+                let indent = if marker_digits > 1 {
+                    (body * 1.4).max(body * (marker_digits as f32 + 1.) * 0.6)
+                } else {
+                    body * 1.4
+                };
                 let task_toggle = match (&node_cx.task_toggle_handler, checked, span, task_marker) {
                     (Some(handler), Some(checked), Some(item), Some(marker)) => Some((
                         handler.clone(),
@@ -4321,9 +4327,9 @@ impl BlockNode {
         let rows = Self::render_table_rows(table, &columns, node_cx, window, cx);
         let frame = StyleRefinement::default()
             .text_size(text_size)
-            .bg(style
-                .table_background()
-                .unwrap_or(cx.theme().tokens.colors.surface))
+            .bg(style.table_background().unwrap_or_else(|| {
+                if style.flush_table() { gpui::transparent_black() } else { cx.theme().tokens.colors.surface }
+            }))
             .border_color(style.border());
         let frame = if style.table_outer_border { frame.border_1() } else { frame };
         let frame = frame.refine_style(style.table());
@@ -4364,7 +4370,9 @@ impl BlockNode {
             if style.table_outer_border {
                 viewport.into_any_element()
             } else {
-                let surface = style.table_background().unwrap_or(cx.theme().tokens.colors.surface);
+                let surface = style.table_background().unwrap_or_else(|| {
+                    if style.flush_table() { cx.theme().tokens.colors.background } else { cx.theme().tokens.colors.surface }
+                });
                 div().relative().w_full().child(viewport)
                     .child(table_edge_fade(scroll_handle, surface))
                     .into_any_element()
@@ -4540,7 +4548,7 @@ impl BlockNode {
                     // its own for its hover highlight to follow the pointer.
                     .id(("row", row_ix))
                     .w_full()
-                    .when(row_ix < row_count - 1, |this| this.border_b_1())
+                    .when(style.flush_table() || row_ix < row_count - 1, |this| this.border_b_1())
                     .border_color(style.table_row_border_color.unwrap_or(style.border()))
                     .flex()
                     .flex_row()
@@ -4755,12 +4763,18 @@ impl BlockNode {
                 .children({
                     let mut items = Vec::with_capacity(children.len());
                     let mut item_index = 0;
+                    let marker_digits = if *ordered {
+                        ordered_list_ordinal(*start, children.len().saturating_sub(1)).to_string().len()
+                    } else {
+                        0
+                    };
                     for (ix, item) in children.into_iter().enumerate() {
                         let is_item = item.is_list_item();
 
                         items.push(Self::render_list_item(
                             item,
                             item_index,
+                            marker_digits,
                             NodeRenderOptions {
                                 ix,
                                 ordered: *ordered,
@@ -4804,7 +4818,8 @@ impl BlockNode {
                 // columns are measured while rendering, so they are measured
                 // at the same size the cells are laid out with; the actions
                 // row below keeps the body size.
-                let text_size = body_font_size(node_cx, window) * (14. / 15.);
+                let body = body_font_size(node_cx, window);
+                let text_size = if node_cx.style.flush_table() { body } else { body * (14. / 15.) };
                 window.with_text_style(
                     Some(TextStyleRefinement {
                         font_size: Some(text_size.into()),
