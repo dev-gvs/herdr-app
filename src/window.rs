@@ -1582,6 +1582,20 @@ impl AppWindow {
         (terms, mods)
     }
 
+    /// Mod blocks in the layout flagged `eager`: mounted immediately even while hidden or inactive in a stack.
+    fn eager_mods(&self) -> Vec<(String, Instance)> {
+        self.shown_chrome()
+            .walk()
+            .into_iter()
+            .filter_map(|n| match (n.eager, n.content()) {
+                (true, Some(Content::Mod { name, props })) => {
+                    Some((n.id.clone(), Instance { name: name.clone(), props: props.clone() }))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Mod slots whose copy may stay alive: every one in the layout (hidden
     /// nodes, inactive stack children, hidden floats), every pane mod of every
     /// tab (zoomed or not shown), and the overlays.
@@ -1892,7 +1906,10 @@ impl AppWindow {
         for slot in gone {
             self.remove_copy(&slot, window, cx);
         }
-        let want: HashMap<String, Instance> = mods_visible.into_iter().collect();
+        let mut want: HashMap<String, Instance> = mods_visible.into_iter().collect();
+        for (slot, inst) in self.eager_mods() {
+            want.entry(slot).or_insert(inst);
+        }
         for (slot, inst) in want {
             if !self.copies.contains_key(&slot) {
                 let copy = self.load(inst, window, cx);
@@ -4641,9 +4658,10 @@ impl AppWindow {
         }), window, cx);
     }
 
-    /// Which copies are on screen, for `<mod>.<command>` (`mods::send_command`).
+    /// Which copies are on screen (or eager in the background), for `<mod>.<command>` (`mods::send_command`).
     fn publish_shown_copies(&self) {
-        let (_, shown) = self.visible();
+        let (_, mut shown) = self.visible();
+        shown.extend(self.eager_mods());
         mods::set_shown_copies(shown.iter().filter_map(|(s, i)| self.copies.get(s).filter(|c| c.inst == *i)).map(|c| c.id).collect());
     }
 

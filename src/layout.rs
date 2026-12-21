@@ -531,6 +531,9 @@ pub struct Node {
     pub max: Option<f32>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub hidden: bool,
+    /// Start this mod block even while hidden or inactive in a stack (e.g. for live badges/notifications).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub eager: bool,
     /// A name for people: tab captions use it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -632,6 +635,7 @@ impl Node {
             min: None,
             max: None,
             hidden: false,
+            eager: false,
             title: None,
             background: None,
             border: None,
@@ -1294,5 +1298,15 @@ mod tests {
         let ids: Vec<_> = n.children().iter().map(|c| c.id.clone()).collect();
         assert_eq!(ids, ["c", "b", "a"]);
         assert_eq!(n.children()[0].size, Some(Size::Px { px: 100.0 }));
+    }
+
+    #[test]
+    fn eager_defaults_false_and_round_trips() {
+        let plain: Node = serde_json::from_str(r#"{"id":"a","type":"block","content":{"mod":"m"}}"#).unwrap();
+        assert!(!plain.eager);
+        assert!(!serde_json::to_string(&plain).unwrap().contains("eager"));
+        let eager: Node = serde_json::from_str(r#"{"id":"a","type":"block","eager":true,"content":{"mod":"m"}}"#).unwrap();
+        assert!(eager.eager);
+        assert!(serde_json::to_string(&eager).unwrap().contains(r#""eager":true"#));
     }
 }

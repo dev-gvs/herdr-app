@@ -272,7 +272,8 @@ A layout is a tree of nodes. Four types:
 
 Properties any node can have:
 - `id` (unique; commands use it), `size`: `{ "px": 240 }` or `{ "weight": 2 }`
-  (shares of what fixed siblings leave), `min` / `max` (px), `hidden`.
+  (shares of what fixed siblings leave), `min` / `max` (px), `hidden`, `eager`
+  (start a mod block on launch even while hidden or inactive in a stack).
 - Paint: `background` (a color; `{ "gradient": ["#2a6cbd", "#0b2a57"], "angle": 165 }`;
   or `{ "image": "backgrounds/sky.jpg", "fit": "cover" | "contain" }`, a path in
   the home folder), `border` (`{ "width": 1, "color": "border" }`), `radius`,
