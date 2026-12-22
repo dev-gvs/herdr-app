@@ -1090,7 +1090,7 @@ fn layout_measured_flow(
             })
         })
         .collect::<Vec<_>>();
-    let line_ranges = line_ranges(
+    let (line_ranges, mut max_width) = line_ranges(
         &flow,
         &image_sizes,
         &objects,
@@ -1100,7 +1100,6 @@ fn layout_measured_flow(
     );
     let mut fragments = Vec::new();
     let mut empty_lines = Vec::new();
-    let mut max_width = Pixels::ZERO;
     let mut y = Pixels::ZERO;
 
     // `LineLayout` is the metric source used by the text paint path. Its
@@ -1544,7 +1543,7 @@ fn line_ranges(
     text_style: &TextStyle,
     wrap_width: Option<Pixels>,
     window: &mut Window,
-) -> Vec<Range<usize>> {
+) -> (Vec<Range<usize>>, Pixels) {
     let mut hard_lines = Vec::new();
     let mut line_start = 0;
 
@@ -1560,7 +1559,7 @@ fn line_ranges(
     hard_lines.push(line_start..flow.len());
 
     let Some(wrap_width) = wrap_width else {
-        return hard_lines;
+        return (hard_lines, Pixels::ZERO);
     };
     let rem_size = window.rem_size();
     let font_size = text_style.font_size.to_pixels(rem_size);
@@ -1569,6 +1568,7 @@ fn line_ranges(
         .line_wrapper(text_style.font(), font_size);
     let mut ranges = Vec::new();
 
+    let mut required_width = Pixels::ZERO;
     for hard_line in hard_lines {
         if hard_line.is_empty() {
             ranges.push(hard_line);
@@ -1664,6 +1664,9 @@ fn line_ranges(
                 }
             }
             if end > start && end < hard_line.end {
+                // A fitted parent measures again at the reported width. Count
+                // spaces required for this break before hanging punctuation.
+                required_width = required_width.max(spans.width(start..end).min(wrap_width));
                 end += hanging_len(flow, end, hard_line.end);
             }
             ranges.push(start..end);
@@ -1675,7 +1678,7 @@ fn line_ranges(
         }
     }
 
-    ranges
+    (ranges, required_width)
 }
 
 fn hanging_len(flow: &FlowItems, ix: usize, end: usize) -> usize {
@@ -2790,6 +2793,50 @@ mod tests {
         assert_eq!(rows("aa bb. cc", 100., 28.), ["aa bb. ", "cc"]);
         assert_eq!(rows("aa bb. cc", 100., 26.), ["aa ", "bb. cc"]);
         assert_eq!(rows("aa (bb) cc", 100., 32.), ["aa (bb) ", "cc"]);
+    }
+
+    #[test]
+    fn fitting_a_bubble_to_wrapped_links_preserves_height() {
+        use super::super::inline::test_fonts::{BODY, WideMonoTextSystem};
+        use gpui::{Empty, TestApp};
+
+        let mut app = TestApp::with_text_system(Arc::new(WideMonoTextSystem));
+        let mut window = app.open_window(|_, _| Empty);
+        let style = TextStyle {
+            font_family: BODY.into(),
+            font_size: AbsoluteLength::Pixels(px(10.)),
+            ..Default::default()
+        };
+        let icon = || MeasureItem::Image {
+            source: SharedUri::from("https://example.com/icon.png").into(),
+            width: None,
+            height: None,
+        };
+        let items = [
+            icon(),
+            marked_text(
+                "example.org/project/messages/abcdefghijklmnop check the latest changes \
+                 for this issue and see if ",
+            ),
+            icon(),
+            marked_text("tracker.example.org/browse/TEST-1234 can be tested"),
+        ];
+        let prefix = Some(size(px(45.), px(10.)));
+        let sizes = [prefix, None, prefix, None];
+        window.update(|_, window, cx| {
+            for width in 200..600 {
+                let layout =
+                    layout_flow(&items, &sizes, &style, Some(px(width as f32)), window, cx);
+                let fitted =
+                    layout_flow(&items, &sizes, &style, Some(layout.size.width), window, cx);
+                assert!(
+                    fitted.size.height <= layout.size.height,
+                    "{width}: {:?} -> {:?}",
+                    layout.size,
+                    fitted.size
+                );
+            }
+        });
     }
 
     /// A paragraph with an inline object wraps its text where GPUI's plain
