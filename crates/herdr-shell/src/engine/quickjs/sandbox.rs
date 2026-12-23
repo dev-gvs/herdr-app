@@ -492,6 +492,7 @@ enum ExecutionWindow {
 
 fn deadline(budgets: Budgets) -> impl FnMut() -> bool + 'static {
     let mut window = None;
+    let mut started_cpu = thread_cpu_time();
     let mut started = Instant::now();
 
     move || {
@@ -507,6 +508,7 @@ fn deadline(budgets: Budgets) -> impl FnMut() -> bool + 'static {
         };
         if window != Some(current) {
             window = Some(current);
+            started_cpu = thread_cpu_time();
             started = Instant::now();
         }
 
@@ -516,8 +518,60 @@ fn deadline(budgets: Budgets) -> impl FnMut() -> bool + 'static {
             None => budgets.detached,
         };
 
-        started.elapsed() > budget
+        let elapsed = match (started_cpu, thread_cpu_time()) {
+            (Some(start), Some(now)) => now.saturating_sub(start),
+            _ => started.elapsed(),
+        };
+        elapsed > budget
     }
+}
+
+/// Time this thread actually ran. A render budget must not count time the UI
+/// thread was descheduled or blocked in a host call: under load that made a
+/// healthy render fail with "interrupted".
+#[cfg(unix)]
+fn thread_cpu_time() -> Option<Duration> {
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: clock_gettime writes a valid timespec to our stack local.
+    let ok = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) } == 0;
+    if !ok || ts.tv_sec < 0 || ts.tv_nsec < 0 {
+        return None;
+    }
+    Some(Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32))
+}
+
+#[cfg(windows)]
+fn thread_cpu_time() -> Option<Duration> {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
+
+    let mut creation = FILETIME::default();
+    let mut exit = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    // SAFETY: handles are pseudo-handles and the FILETIMEs are valid stack locals.
+    let ok = unsafe {
+        GetThreadTimes(
+            GetCurrentThread(),
+            &mut creation,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        )
+    }
+    .is_ok();
+    if !ok {
+        return None;
+    }
+    let ticks = |ft: FILETIME| ((ft.dwHighDateTime as u64) << 32) | ft.dwLowDateTime as u64;
+    Some(Duration::from_nanos(
+        ticks(kernel).saturating_add(ticks(user)).saturating_mul(100),
+    ))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn thread_cpu_time() -> Option<Duration> {
+    None
 }
 
 #[cfg(test)]
